@@ -1,0 +1,39 @@
+name: Windows Build
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main, master]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: 安装前端依赖
+        run: npm install
+
+      - name: 构建前端
+        run: npm run build
+
+      - name: 构建 Windows 安装包（NSIS）
+        run: npx tauri build --bundles nsis
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: CreditsTracker-windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

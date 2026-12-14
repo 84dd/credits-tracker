@@ -1,0 +1,64 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app
+            name: mac-arm64
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app
+            name: mac-x64
+          - platform: windows-latest
+            target: ''
+            bundles: nsis
+            name: windows
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Build
+        run: npm run app:build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Package macOS app
+        if: matrix.platform == 'macos-latest'
+        run: |
+          cd src-tauri/target/${{ matrix.target }}/release/bundle/macos
+          ditto -c -k --sequesterRsrc --keepParent CreditsTracker.app ../../../../credits-tracker-${{ matrix.name }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: credits-tracker-${{ matrix.name }}
+          path: |
+            src-tauri/credits-tracker-*.zip
+            src-tauri/target/**/release/bundle/nsis/*.exe
+          if-no-files-found: warn
