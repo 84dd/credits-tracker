@@ -1578,3 +1578,43 @@ tr.today td {
 .cal-cell.blank {
   cursor: default;
 }
+
+/* 剪贴板捕获确认条：弱语境且与当前剩余差距大时出现 */
+.confirm-bar {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #2c2c2a;
+  color: #fff;
+  font-size: 12px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  max-width: 78vw;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+
+.confirm-bar b {
+  color: #ffd489;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.confirm-actions .btn {
+  background: transparent;
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.confirm-actions .btn:first-child {
+  background: #1d9e75;
+  border-color: #1d9e75;
+}

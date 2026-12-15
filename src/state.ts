@@ -197,6 +197,15 @@ export function extractCredits(text: string, total: number): number | null {
   return null;
 }
 
+/**
+ * 剪贴板文本是否带有明确的积分语境。
+ * 用于自动记账的信任分级：账单页等明确语境直接记录；
+ * 裸数字、其他应用的「余额 X」等弱语境需要用户确认，防止把无关数字误记成积分。
+ */
+export function hasCreditsContext(text: string): boolean {
+  return /积分|额度|限额|累积剩余|credits?|codebuddy/i.test(text ?? '');
+}
+
 export function toCsv(rows: Array<Record<string, string | number>>, headers: string[]): string {  const escape = (v: string | number) => {
     const s = String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

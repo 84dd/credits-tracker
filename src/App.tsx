@@ -32,6 +32,7 @@ import {
   defaultAccount,
   emptyState,
   extractCredits,
+  hasCreditsContext,
   latestAnchor,
   type Anchor,
   type UsageGroup,
@@ -282,6 +283,12 @@ export default function App() {
   /** 回调里用（拿不到最新 render 的值，只能读 ref） */
   const maskIfHidden = (text: string) => (revealRef.current ? text : maskName(text));
   const [toast, setToast] = useState<string | null>(null);
+  /** 待确认的剪贴板捕获：弱语境文本且与当前剩余差距大，需用户点头才记账 */
+  const [pendingCapture, setPendingCapture] = useState<{
+    value: number;
+    prev: number;
+    date: string;
+  } | null>(null);
   /** 热力图选中的日期：选中后用量统计展示该日 */
   const [focusDate, setFocusDate] = useState<string | null>(null);
   const usageRef = useRef<HTMLDivElement>(null);
@@ -758,8 +765,26 @@ export default function App() {
       const value = extractCredits(text, account.config.totalCredits);
       if (value === null) return;
       const today = todayISO();
-      writeAnchor(today, value, 'manual');
-      notify(`已从剪贴板记录 ${today}：剩余 ${fmt(value)} 分`);
+      const prev = latestAnchor(account, today)?.remaining ?? null;
+      const record = () => {
+        writeAnchor(today, value, 'manual');
+        notify(`已从剪贴板记录 ${today}：剩余 ${fmt(value)} 分`);
+      };
+      // 信任分级：明确的积分语境（账单页等）直接记录；
+      // 弱语境（裸数字、其他应用的「余额 X」）且与当前剩余差距超过总额 2% 时，
+      // 先经用户确认，避免把别处的 43.00 之类的数字误记成积分（2026-12-15 误报过一次）。
+      const trusted =
+        hasCreditsContext(text) ||
+        prev === null ||
+        Math.abs(prev - value) <= account.config.totalCredits * 0.02;
+      if (trusted) {
+        record();
+        return;
+      }
+      setPendingCapture({ value, prev, date: today });
+      window.setTimeout(() => {
+        if (!disposed) setPendingCapture((p) => (p?.value === value ? null : p));
+      }, 30000);
     }).then((fn) => {
       dispose = fn;
     });
@@ -1326,6 +1351,30 @@ export default function App() {
         </aside>
       )}
 
+      {pendingCapture && (
+        <div className="confirm-bar">
+          <span>
+            检测到剪贴板数值 <b>{fmt(pendingCapture.value)} 分</b>
+            （当前剩余 {fmt(pendingCapture.prev)} 分，相差{' '}
+            {fmt(Math.abs(pendingCapture.prev - pendingCapture.value))}）。要记为 {pendingCapture.date} 的剩余吗？
+          </span>
+          <div className="confirm-actions">
+            <button
+              className="btn"
+              onClick={() => {
+                writeAnchor(pendingCapture.date, pendingCapture.value, 'manual');
+                notify(`已记录 ${pendingCapture.date}：剩余 ${fmt(pendingCapture.value)} 分`);
+                setPendingCapture(null);
+              }}
+            >
+              记录
+            </button>
+            <button className="btn" onClick={() => setPendingCapture(null)}>
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
