@@ -92,7 +92,7 @@ pub(crate) fn spawn_cmd(program: &str) -> std::process::Command {
     std::process::Command::new(program)
 }
 
-/// 后台定时刷新企业额度（每 30 分钟），推给界面
+/// 后台定时刷新企业额度：工作日 09:00–18:00 每 2 小时一次，推给界面与托盘
 
 /// 千分位数字：comma(8739.04, 2) = "8,739.04"
 fn comma(v: f64, dec: usize) -> String {
@@ -231,15 +231,41 @@ fn update_tray_stats(app: &tauri::AppHandle, quota: &enterprise::EnterpriseQuota
     }
 }
 
+/// 自动同步窗口：工作日（周一至周五）的 09:00–18:00，每 2 小时一次。
+/// 非工作时段只静默等待，不调用任何接口，避免全天高频轮询。
+fn in_work_window() -> bool {
+    use chrono::{Datelike, Timelike};
+    let now = chrono::Local::now();
+    if now.weekday().number_from_monday() > 5 {
+        return false;
+    }
+    let h = now.hour();
+    h >= 9 && h < 18
+}
+
 fn spawn_quota_refresher(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(5));
+        // 启动时先刷一次，保证托盘数据新鲜（仅此一次，不占周期额度）
+        if let Ok(quota) = enterprise::fetch_enterprise_quota() {
+            let _ = app.emit("quota://updated", &quota);
+            update_tray_stats(&app, &quota);
+        }
+        let mut last = std::time::Instant::now();
+        // 每 10 分钟醒一次看时间；在窗口内且距上次同步 ≥ 2 小时才真正拉接口
         loop {
+            std::thread::sleep(std::time::Duration::from_secs(600));
+            if !in_work_window() {
+                continue;
+            }
+            if last.elapsed() < std::time::Duration::from_secs(7200) {
+                continue;
+            }
             if let Ok(quota) = enterprise::fetch_enterprise_quota() {
                 let _ = app.emit("quota://updated", &quota);
                 update_tray_stats(&app, &quota);
             }
-            std::thread::sleep(std::time::Duration::from_secs(1800));
+            last = std::time::Instant::now();
         }
     });
 }
