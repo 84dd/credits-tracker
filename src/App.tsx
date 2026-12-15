@@ -587,22 +587,6 @@ export default function App() {
     [account, patchAccount],
   );
 
-  /** 写一条快照到当前账号 */
-  const writeAnchor = useCallback((date: string, value: number, source: 'manual' | 'auto') => {
-    setState((prev) => {
-      if (!prev || !prev.activeUid) return prev;
-      const current = prev.accounts[prev.activeUid];
-      if (!current) return prev;
-      return {
-        ...prev,
-        accounts: {
-          ...prev.accounts,
-          [prev.activeUid]: upsertAnchor(current, newAnchor(date, value, source)),
-        },
-      };
-    });
-  }, []);
-
   const remaining = useMemo(
     () => (account ? (latestAnchor(account, asOf)?.remaining ?? 0) : 0),
     [account, asOf],
