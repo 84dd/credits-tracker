@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addMonths,
   defaultAccount,
-  extractCredits,
   groupUsage,
-  hasCreditsContext,
   latestAnchor,
   maskName,
   maskCompany,
@@ -127,32 +125,6 @@ describe('maskCompany：公司留前两字', () => {
   it('长公司名', () => expect(maskCompany('深圳市示例科技有限公司')).toBe('深圳****'));
   it('短名全遮', () => expect(maskCompany('示例')).toBe('**'));
   it('空串', () => expect(maskCompany('')).toBe(''));
-});
-
-describe('hasCreditsContext：剪贴板语境分级', () => {
-  it('账单页明确语境 → 可信', () => {
-    expect(hasCreditsContext('累积剩余 8,739.04')).toBe(true);
-    expect(hasCreditsContext('月度限额 总量: 10,000 剩余: 8,739.04')).toBe(true);
-    expect(hasCreditsContext('CodeBuddy credits: 441.09')).toBe(true);
-    expect(hasCreditsContext('剩余积分 43.00')).toBe(true);
-  });
-  it('弱语境（裸数字、其他应用的余额）→ 需确认', () => {
-    expect(hasCreditsContext('43.00')).toBe(false);
-    expect(hasCreditsContext('余额 43.00')).toBe(false);
-    expect(hasCreditsContext('剩余 43.00')).toBe(false);
-    expect(hasCreditsContext('')).toBe(false);
-  });
-});
-
-describe('extractCredits：从剪贴板文本里认数字', () => {
-  it('累积剩余', () => expect(extractCredits('累积剩余 8,739.04', 10000)).toBe(8739.04));
-  it('取「剩余」后面的数，而不是总量', () =>
-    expect(extractCredits('月度限额 总量: 10,000 剩余: 8,739.04', 10000)).toBe(8739.04));
-  it('纯数字', () => expect(extractCredits('8739.04', 10000)).toBe(8739.04));
-  it('千分位整数', () => expect(extractCredits('剩余 8,000', 10000)).toBe(8000));
-  it('无关文本返回 null', () => expect(extractCredits('今天天气不错', 10000)).toBeNull());
-  it('超出额度 1.5 倍的数字被丢弃', () => expect(extractCredits('99999', 10000)).toBeNull());
-  it('空串返回 null', () => expect(extractCredits('', 10000)).toBeNull());
 });
 
 describe('toCsv', () => {

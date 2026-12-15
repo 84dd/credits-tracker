@@ -92,36 +92,6 @@ pub(crate) fn spawn_cmd(program: &str) -> std::process::Command {
     std::process::Command::new(program)
 }
 
-/// 读系统剪贴板文本。用于「从客户端面板复制数字后自动记账」。
-/// 只读文本、不写、不联网。
-fn read_clipboard_text() -> Result<String, String> {
-    #[cfg(target_os = "macos")]
-    {
-        // 不加 -Prefer txt 时 pbpaste 会按系统编码输出，中文会变成?
-        let out = std::process::Command::new("pbpaste")
-            .args(["-Prefer", "txt"])
-            .env("LANG", "en_US.UTF-8")
-            .output()
-            .map_err(|e| format!("读取剪贴板失败：{e}"))?;
-        return Ok(String::from_utf8_lossy(&out.stdout).to_string());
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let out = spawn_cmd("powershell")
-            .args(["-NoProfile", "-Command", "Get-Clipboard -Raw"])
-            .output()
-            .map_err(|e| format!("读取剪贴板失败：{e}"))?;
-        return Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string());
-    }
-    #[allow(unreachable_code)]
-    Ok(String::new())
-}
-
-#[tauri::command]
-fn read_clipboard() -> Result<String, String> {
-    read_clipboard_text()
-}
-
 /// 后台定时刷新企业额度（每 30 分钟），推给界面
 
 /// 千分位数字：comma(8739.04, 2) = "8,739.04"
@@ -274,30 +244,6 @@ fn spawn_quota_refresher(app: tauri::AppHandle) {
     });
 }
 
-/// 后台监听剪贴板。放在 Rust 线程里，避免窗口在后台时 WebView 定时器被节流。
-fn spawn_clipboard_watcher(app: tauri::AppHandle) {
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        let mut last = read_clipboard_text().unwrap_or_default();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            let text = match read_clipboard_text() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            if text.trim().is_empty() || text == last {
-                continue;
-            }
-            last = text.clone();
-            // 只把短文本送去解析，避免整段剪贴板内容进入 webview
-            if text.chars().count() > 400 {
-                continue;
-            }
-            let _ = app.emit("clipboard://text", text);
-        }
-    });
-}
-
 /// 每天 17:30 提醒一次（本地时间），跨天自动重置。
 fn spawn_reminder(app: tauri::AppHandle) {
     std::thread::spawn(move || {
@@ -362,7 +308,6 @@ pub fn run() {
 
             setup_tray(app.handle())?;
             spawn_reminder(app.handle().clone());
-            spawn_clipboard_watcher(app.handle().clone());
             spawn_quota_refresher(app.handle().clone());
             Ok(())
         })
@@ -381,7 +326,6 @@ pub fn run() {
             fetch_request_usage,
             fetch_account_profile,
             notify_test,
-            read_clipboard,
             store::load_state,
             store::save_state,
             store::data_location,

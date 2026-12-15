@@ -216,27 +216,10 @@ export async function dataLocation(): Promise<string> {
   return invoke<string>('data_location');
 }
 
-/** 读系统剪贴板文本（只读，不上传） */
-export async function readClipboard(): Promise<string> {
-  if (!inDesktop()) return '';
-  try {
-    return await invoke<string>('read_clipboard');
-  } catch {
-    return '';
-  }
-}
-
 /** 托盘菜单的“立即同步额度” */
 export async function onTraySync(handler: () => void): Promise<() => void> {
   if (!inDesktop()) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
   const unlisten = await listen('tray://sync', () => handler());
   return unlisten;
-}
-
-/** 剪贴板变化（由 Rust 后台线程推送，不受窗口后台节流影响） */
-export async function onClipboardText(handler: (text: string) => void): Promise<() => void> {
-  if (!inDesktop()) return () => {};
-  const { listen } = await import('@tauri-apps/api/event');
-  return listen<string>('clipboard://text', (event) => handler(event.payload));
 }

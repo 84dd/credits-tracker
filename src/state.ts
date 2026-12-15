@@ -175,37 +175,6 @@ export function maskCompany(text: string): string {
   return chars.slice(0, 2).join('') + '****';
 }
 
-/** 从剪贴板文本里解析「剩余积分」：优先取「剩余」后面紧跟的数，其次接受整段只有一个数字 */
-export function extractCredits(text: string, total: number): number | null {
-  if (!text) return null;
-  const cleaned = text.replace(/\s+/g, ' ').trim();
-  const patterns = [
-    /剩余[^0-9]{0,8}([0-9][0-9,]*(?:\.[0-9]{1,2})?)/,
-    /credits?[^0-9]{0,12}([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i,
-  ];
-  for (const re of patterns) {
-    const m = re.exec(cleaned);
-    if (!m) continue;
-    const v = Number(m[1].replace(/,/g, ''));
-    if (Number.isFinite(v) && v >= 0 && v <= total * 1.5) return Math.round(v * 100) / 100;
-  }
-  const bare = cleaned.replace(/,/g, '');
-  if (/^[0-9]+(\.[0-9]{1,2})?$/.test(bare)) {
-    const v = Number(bare);
-    if (Number.isFinite(v) && v >= 0 && v <= total * 1.5) return Math.round(v * 100) / 100;
-  }
-  return null;
-}
-
-/**
- * 剪贴板文本是否带有明确的积分语境。
- * 用于自动记账的信任分级：账单页等明确语境直接记录；
- * 裸数字、其他应用的「余额 X」等弱语境需要用户确认，防止把无关数字误记成积分。
- */
-export function hasCreditsContext(text: string): boolean {
-  return /积分|额度|限额|累积剩余|credits?|codebuddy/i.test(text ?? '');
-}
-
 export function toCsv(rows: Array<Record<string, string | number>>, headers: string[]): string {  const escape = (v: string | number) => {
     const s = String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
