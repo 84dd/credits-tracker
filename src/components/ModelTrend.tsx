@@ -312,7 +312,9 @@ export default function ModelTrend({
     return '全部记录';
   })();
 
-  const totalSum = totalAt[totalAt.length - 1] ?? 0;
+  const totalSum = singleDay
+    ? (totalAt[totalAt.length - 1] ?? 0)
+    : totalAt.reduce((a, b) => a + b, 0);
   const isEmpty = xs.length === 0 || series.length === 0;
 
   // ── 悬停读数 ──
@@ -359,18 +361,17 @@ export default function ModelTrend({
         </div>
       </div>
 
-      {isEmpty ? (
-        <div className="detail-empty">这个区间没有请求记录</div>
-      ) : (
-        <>
-          <div className="trend-wrap" ref={wrapRef}>
-            <svg
-              viewBox={`0 0 ${W} ${H}`}
-              className="trend-svg"
-              style={{ height: H }}
-              role="img"
-              aria-label="模型趋势"
-            >
+      <div className="trend-wrap" ref={wrapRef}>
+        {isEmpty ? (
+          <div className="detail-empty">这个区间没有请求记录</div>
+        ) : (
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            className="trend-svg"
+            style={{ height: H }}
+            role="img"
+            aria-label="模型趋势"
+          >
               {yTicks.map((t) => (
                 <g key={t.value}>
                   <line x1={padL} x2={W - padR} y1={t.y} y2={t.y} className="trend-grid" />
@@ -463,24 +464,25 @@ export default function ModelTrend({
                 onMouseLeave={() => setHover(null)}
               />
             </svg>
-          </div>
+        )}
+      </div>
 
-          <div className="model-legend">
-            {series.map((s) => {
-              const sum = s.values[s.values.length - 1] ?? 0;
-              return (
-                <span className="model-legend-item" key={s.name}>
-                  <i style={{ background: s.color }} />
-                  <span className="model-legend-name" title={s.name}>
-                    {s.name}
-                  </span>
-                  <b>{fmt(sum)}</b>
+      {!isEmpty && (
+        <div className="model-legend">
+          {series.map((s) => {
+            const sum = s.values.reduce((a, b) => a + b, 0);
+            return (
+              <span className="model-legend-item" key={s.name}>
+                <i style={{ background: s.color }} />
+                <span className="model-legend-name" title={s.name}>
+                  {s.name}
                 </span>
-              );
-            })}
-            <span className="model-legend-total">合计 {fmt(totalSum)} 分</span>
-          </div>
-        </>
+                <b>{fmt(sum)}</b>
+              </span>
+            );
+          })}
+          <span className="model-legend-total">合计 {fmt(totalSum)} 分</span>
+        </div>
       )}
     </section>
   );
