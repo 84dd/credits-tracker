@@ -115,6 +115,10 @@ export default function CalendarBoard({
           const dayCount = new Date(Date.UTC(y, m, 0)).getUTCDate();
           const blanks = Array.from({ length: firstWeekday - 1 }, (_, i) => i);
 
+          /** 本周期内当月的工作日总数（含未来） */
+          const monthWorkdays = lines.filter(
+            (l) => l.date.startsWith(month) && l.inPeriod && l.isWorkday,
+          ).length;
           /** 截至 asOf 的当月累计：实际消耗 vs 已过工作日目标 */
           const elapsed = lines.filter(
             (l) => l.date.startsWith(month) && l.inPeriod && l.isWorkday && l.date <= asOf,
@@ -130,10 +134,13 @@ export default function CalendarBoard({
                 <span>
                   {y} 年 {m} 月
                 </span>
-                <span className="card-note">
-                  {monthTarget > 0
-                    ? `累计 ${compact(monthUsed)} / 目标 ${compact(monthTarget)} · 达成 ${Math.round((monthUsed / monthTarget) * 100)}%`
-                    : '尚未开始'}
+                <span className="card-note cal-month-note">
+                  <span className="cal-month-wd">工作日 {monthWorkdays} 天</span>
+                  <span>
+                    {monthTarget > 0
+                      ? `累计 ${compact(monthUsed)} / 目标 ${compact(monthTarget)} · 达成 ${Math.round((monthUsed / monthTarget) * 100)}%`
+                      : '尚未开始'}
+                  </span>
                 </span>
               </div>
 

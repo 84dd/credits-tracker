@@ -2024,3 +2024,17 @@ tr.today td {
   min-height: 0;
 }
 
+
+/* 月份头：工作日天数 + 累计达成，放不下时自动换行 */
+.cal-month-note {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.cal-month-wd {
+  color: var(--text-2);
+  font-weight: 500;
+}
