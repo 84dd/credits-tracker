@@ -228,20 +228,30 @@ function useAutoHeight(fitKey: unknown) {
           if (kids.length === 0) return;
           const pad = parseFloat(getComputedStyle(main).paddingBottom) || 0;
           const contentBottom = Math.max(...kids.map((k) => k.getBoundingClientRect().bottom));
-          // 不超出屏幕可用高度，超出部分交给 .main 内部滚动
-          const avail = (window.screen?.availHeight ?? 900) - 72;
-          const desired = Math.min(Math.ceil(contentBottom + pad), Math.round(avail));
           const innerH = window.innerHeight;
-          // 已到位就不再 resize（Windows 上 WebView2 每次 resize 都会白闪）
-          if (Math.abs(desired - innerH) <= 3) return;
           const outer = await win.outerSize();
           const scale = await win.scaleFactor();
-          const outerH = outer.height / scale;
+          const pos = await win.outerPosition();
           if (cancelled) return;
+          const outerW = outer.width / scale;
+          const outerH = outer.height / scale;
+          // 标题栏高度（外框 − 内容）：macOS 透明标题栏也占 ~32pt，Windows 同理
+          const frameH = Math.max(0, outerH - innerH);
+          // 屏幕可用区域下沿：排除顶部菜单栏（availTop）与底部 Dock（availHeight 已扣除）
+          const scr = window.screen as Screen & { availTop?: number };
+          const availTop = typeof scr?.availTop === 'number' ? scr.availTop : 0;
+          const availBottom = availTop + (scr?.availHeight ?? 900);
+          const top = pos.y / scale;
+          const GAP = 12;
+          // 外框底边不得越过可用区域下沿，超出部分交给 .main 内部滚动
+          const maxInner = Math.max(480, Math.floor(availBottom - top - GAP - frameH));
+          const desired = Math.min(Math.ceil(contentBottom + pad), maxInner);
+          // 已到位就不再 resize（Windows 上 WebView2 每次 resize 都会白闪）
+          if (Math.abs(desired - innerH) <= 3) return;
           // macOS：setSize 的逻辑高度直接成为内容高度；Windows：setSize 是外框高度，需补标题栏
-          const target = isWin ? Math.round(desired + (outerH - innerH)) : desired;
+          const target = isWin ? Math.round(desired + frameH) : desired;
           if (isWin && Math.abs(target - outerH) <= 2) return;
-          await win.setSize(new LogicalSize(outer.width / scale, target));
+          await win.setSize(new LogicalSize(outerW, target));
           await new Promise((r) => setTimeout(r, 160));
         }
       } catch {
