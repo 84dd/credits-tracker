@@ -13,8 +13,6 @@ interface Props {
   perWorkday: number;
   /** 追平节奏下的每日目标 = 基准 + 追平 */
   dailyTarget: number;
-  /** 截至 asOf 的实际剩余（未来日期由此推算，而不是沿用计划线） */
-  actualRemaining: number;
   asOf: ISODate;
   /** 点击某天时回调（用于让模型构成等区块跟随） */
   onSelectDate: (date: string) => void;
@@ -23,26 +21,25 @@ interface Props {
   onExport: () => void;
 }
 
-/** 当日消耗配色：绿=达追平线，黄=超基准未追平，红/灰=未达基准 */
+/** 当日消耗配色：绿=达追平线，黄=超基准未追平，红=未达基准，灰=零消耗，紫=休息日消耗 */
 const usedClass = (used: number, isWorkday: boolean, per: number, target: number) => {
-  if (used <= 0) return '';
-  const th = isWorkday ? per : 0;
+  if (used <= 0) return 'none';
+  if (!isWorkday) return 'rest';
   if (used >= target - 0.005) return 'ok';
-  if (used >= th - 0.005) return 'mid';
-  return '';
+  if (used >= per - 0.005) return 'mid';
+  return 'low';
 };
 
-/** 当天消耗：用相邻两天剩余相减得出 */
-const usedText = (n: number) => `-${n.toFixed(1)}`;
+/** 进度条统一量程：追平线的 1.25 倍（超过即满格，竖线固定在 80% 处） */
+const BAR_SCALE = 1.25;
 
-/** 两个月并排的日历：每格显示当天日期、期初余额、当日消耗 */
+/** 两个月并排的日历：每格显示日期、当日消耗与达标进度条，余额收进悬停提示 */
 export default function CalendarBoard({
   lines,
   anchors,
   total,
   perWorkday,
   dailyTarget,
-  actualRemaining,
   asOf,
   onSelectDate,
   selectedDate,
@@ -54,9 +51,6 @@ export default function CalendarBoard({
   const byAnchor = new Map(anchors.map((a) => [a.date, a]));
   const months = Array.from(new Set(lines.map((l) => l.date.slice(0, 7))));
 
-  /** asOf 之后还剩多少个工作日（含未来所有工作日） */
-  const futureWorkdays = lines.filter((l) => l.isWorkday && l.date > asOf).length;
-
   const sorted = [...anchors].sort((a, b) => a.date.localeCompare(b.date));
   const usedByDate = new Map<string, number>();
   /** 当天开始前的余额（前一日结束时的剩余） */
@@ -67,10 +61,23 @@ export default function CalendarBoard({
     usedByDate.set(a.date, Math.max(0, prev - a.remaining));
   });
 
+  /** 进度条量程与目标竖线位置（百分比） */
+  const barMax = Math.max(dailyTarget, perWorkday, 0.0001) * BAR_SCALE;
+  const tickPct = Math.min(100, (dailyTarget / barMax) * 100);
+  const fillPct = (v: number) => Math.min(100, (v / barMax) * 100);
+
+  /** 区间文案（不含重置日） */
+  const periodEnd = lines.length > 1 ? lines[lines.length - 2].date : lines[0].date;
+
   return (
     <section className="card">
       <div className="card-head">
-        <span className="card-title">每日明细</span>
+        <div className="card-title-group">
+          <span className="card-title">每日明细</span>
+          <span className="card-note">
+            {lines[0].date.slice(5)} ~ {periodEnd.slice(5)} · 每日目标 {dailyTarget.toFixed(2)} 分
+          </span>
+        </div>
         <button className="link" onClick={onExport}>
           导出 CSV
         </button>
@@ -83,6 +90,12 @@ export default function CalendarBoard({
           const dayCount = new Date(Date.UTC(y, m, 0)).getUTCDate();
           const blanks = Array.from({ length: firstWeekday - 1 }, (_, i) => i);
 
+          const monthDays = lines.filter((l) => l.date.startsWith(month) && l.inPeriod);
+          const workdays = monthDays.filter((l) => l.isWorkday).length;
+          const okDays = monthDays.filter(
+            (l) => l.isWorkday && (usedByDate.get(l.date) ?? 0) >= dailyTarget - 0.005,
+          ).length;
+
           return (
             <div className="cal-month" key={month}>
               <div className="cal-month-head">
@@ -90,7 +103,7 @@ export default function CalendarBoard({
                   {y} 年 {m} 月
                 </span>
                 <span className="card-note">
-                  工作日 {lines.filter((l) => l.date.startsWith(month) && l.isWorkday).length} 天
+                  工作日 {workdays} 天 · 达标 {okDays} 天
                 </span>
               </div>
 
@@ -118,6 +131,10 @@ export default function CalendarBoard({
                       </div>
                     );
                   }
+
+                  const future = line.inPeriod && date > asOf;
+                  const used = usedByDate.get(date) ?? 0;
+                  const st = usedClass(used, line.isWorkday, perWorkday, dailyTarget);
 
                   const classes = [
                     'cal-cell',
@@ -154,35 +171,42 @@ export default function CalendarBoard({
                               .join(' · ')
                       }
                     >
-                      <span className="cal-day">{day}</span>
+                      <div className="cal-top">
+                        <span className={`cal-day${isToday ? ' on' : ''}`}>{day}</span>
+                        {isToday && <span className="cal-today-tag">今天</span>}
+                      </div>
+
                       {line.isResetDay ? (
                         <span className="cal-reset">重置</span>
+                      ) : future ? (
+                        <span className="cal-future">待消耗</span>
                       ) : anchor ? (
-                        <span className="cal-start">{compact(startByDate.get(date) ?? 0)}</span>
+                        line.isWorkday || used > 0 ? (
+                          <span className={`cal-used ${st}`}>{used.toFixed(1)}</span>
+                        ) : null
                       ) : (
-                        <span className="cal-target">
-                          {compact(
-                            Math.max(
-                              0,
-                              actualRemaining -
-                                (actualRemaining / Math.max(1, futureWorkdays)) *
-                                  lines.filter((l) => l.isWorkday && l.date > asOf && l.date < date).length,
-                            ),
-                          )}
-                        </span>
+                        <span className="cal-used none">—</span>
                       )}
-                      {anchor && (
-                        <span
-                          className={`cal-used ${usedClass(
-                            usedByDate.get(date) ?? 0,
-                            line.isWorkday,
-                            perWorkday,
-                            dailyTarget,
-                          )}`}
-                        >
-                          {usedByDate.get(date) ? usedText(usedByDate.get(date)!) : '-0'}
-                        </span>
-                      )}
+
+                      {line.inPeriod &&
+                        (line.isWorkday ? (
+                          <div className="cal-bar">
+                            {!future && used > 0 && (
+                              <i
+                                className={`cal-bar-fill ${st}`}
+                                style={{ width: `${fillPct(used)}%` }}
+                              />
+                            )}
+                            <b className="cal-bar-tick" style={{ left: `${tickPct}%` }} />
+                          </div>
+                        ) : !future && used > 0 ? (
+                          <div className="cal-bar">
+                            <i
+                              className="cal-bar-fill rest"
+                              style={{ width: `${fillPct(used)}%` }}
+                            />
+                          </div>
+                        ) : null)}
                     </div>
                   );
                 })}
@@ -192,22 +216,23 @@ export default function CalendarBoard({
         })}
       </div>
 
-      <div className="legend" style={{ marginTop: 12 }}>
+      <div className="legend cal-legend">
         <span>
-          <i className="swatch round" style={{ background: '#1D9E75' }} />
-          ≥ 追平线 {dailyTarget.toFixed(2)} 分
+          <i className="swatch round" style={{ background: '#1D9E75' }} />≥ 追平线 {dailyTarget.toFixed(2)} 分
         </span>
         <span>
           <i className="swatch round" style={{ background: '#b7791f' }} />
-          基准 ~ 追平线
+          基准 {perWorkday.toFixed(2)} ~ 追平线
         </span>
         <span>
-          <i className="swatch round" style={{ background: 'red' }} />
+          <i className="swatch round" style={{ background: '#a32d2d' }} />
           未达基准 {perWorkday.toFixed(2)} 分
         </span>
-        <span className="muted">
-          格内自上而下：日期 / 期初余额 / 当日消耗 · 未来日期按追平节奏推算
+        <span>
+          <i className="swatch round" style={{ background: '#8b5cf6' }} />
+          休息日消耗
         </span>
+        <span className="cal-legend-note">格内：日期 / 当日消耗 · 竖线为追平线 · 悬停看余额</span>
       </div>
     </section>
   );

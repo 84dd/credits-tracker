@@ -849,76 +849,155 @@ tr.today td {
 }
 
 .cal-cell {
-  min-height: 52px;
+  min-height: 56px;
   border-radius: 6px;
-  padding: 3px 5px 4px;
+  padding: 3px 6px 5px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  background: #f4f3ef;
+  gap: 2px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .cal-cell.blank,
 .cal-cell.out {
   background: transparent;
+  box-shadow: none;
+}
+
+.cal-cell.out .cal-day {
+  color: var(--text-3);
+  opacity: 0.45;
 }
 
 .cal-cell.rest {
-  /* 0.5px 的 inset 阴影在圆角处会被抗锯齿吃掉，看起来像缺边，改用 1px */
-  background: rgba(0, 0, 0, 0.012);
-  box-shadow: inset 0 0 0 1px var(--border);
+  background: rgba(0, 0, 0, 0.018);
 }
 
 .cal-cell.reset {
-  background: rgba(55, 138, 221, 0.08);
+  background: rgba(55, 138, 221, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(55, 138, 221, 0.35);
 }
 
 .cal-cell.today {
   box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: rgba(55, 138, 221, 0.05);
+}
+
+.cal-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
 }
 
 .cal-day {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.2;
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 
-.cal-target {
-  font-size: 10px;
-  color: var(--text-3);
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
+.cal-day.on {
+  color: var(--accent);
+  font-weight: 600;
 }
 
-.cal-start {
-  font-size: 10px;
+.cal-today-tag {
+  font-size: 9px;
+  color: var(--accent);
   font-weight: 500;
+}
+
+.cal-used {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
   color: var(--text-1);
-  line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 
 .cal-used.ok {
-  color: var(--success);
+  color: #1d9e75;
 }
 
 .cal-used.mid {
   color: #b7791f;
 }
 
-.cal-used {
+.cal-used.low {
+  color: #a32d2d;
+}
+
+.cal-used.rest {
+  color: #8b5cf6;
+}
+
+.cal-used.none {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+.cal-future {
   font-size: 10px;
-  line-height: 1.25;
-  color: red;
-  /* 达标时改成绿色，见 .cal-used.ok */
-  font-variant-numeric: tabular-nums;
-  margin-top: 1px;
+  color: var(--text-3);
+  opacity: 0.75;
+  line-height: 1.6;
 }
 
 .cal-reset {
   font-size: 10px;
   color: var(--accent);
+  font-weight: 500;
+}
+
+/* 达标进度条：量程 = 追平线 × 1.25，竖线标出追平线位置 */
+.cal-bar {
+  position: relative;
+  height: 4px;
+  border-radius: 100px;
+  background: rgba(0, 0, 0, 0.055);
+  margin-top: auto;
+}
+
+.cal-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 100px;
+  background: #1d9e75;
+}
+
+.cal-bar-fill.mid {
+  background: #b7791f;
+}
+
+.cal-bar-fill.low {
+  background: #a32d2d;
+}
+
+.cal-bar-fill.rest {
+  background: #8b5cf6;
+  opacity: 0.55;
+}
+
+.cal-bar-tick {
+  position: absolute;
+  top: -2px;
+  width: 1px;
+  height: 8px;
+  background: var(--text-3);
+  opacity: 0.55;
+  border-radius: 1px;
+}
+
+.cal-legend {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.cal-legend-note {
+  margin-left: auto;
 }
 
 .model-list {
@@ -1973,3 +2052,4 @@ tr.today td {
   flex: 1;
   min-height: 0;
 }
+

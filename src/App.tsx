@@ -1103,7 +1103,6 @@ export default function App() {
           total={account.config.totalCredits}
           perWorkday={stats.perWorkday}
           dailyTarget={stats.perWorkday + stats.catchUpPerDay}
-          actualRemaining={hasAnchor ? currentAnchor.remaining : account.config.totalCredits}
           onSelectDate={setFocusDate}
           selectedDate={focusDate}
           asOf={stats.effectiveDate}
