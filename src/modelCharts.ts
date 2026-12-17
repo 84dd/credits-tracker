@@ -1,5 +1,4 @@
 import type { UsageRow } from './state';
-import { weekdayOf } from './core/date';
 
 /** 模型配色：前 10 个模型各自一种颜色，其余合并为「其他」 */
 export const PALETTE = [
@@ -41,24 +40,6 @@ export interface ModelAgg {
   hours: number[];
   /** 24 个小时各自的请求次数 */
   hourCounts: number[];
-  /** 星期 × 小时 的积分矩阵：7 行（0=周一 … 6=周日）× 24 列 */
-  weekdayHours: number[][];
-  /** 星期 × 小时 的请求次数矩阵 */
-  weekdayHourCounts: number[][];
-}
-
-/** 散点图上的一个请求 */
-export interface ScatterPoint {
-  /** 模型下标（同 models） */
-  model: number;
-  /** 横坐标 0~1（单日=当天时刻占比；多日=日期槽内按当天时刻分布） */
-  x: number;
-  /** 纵坐标：单次积分 */
-  y: number;
-  /** 悬停标题（单日 HH:MM / 多日 MM-DD） */
-  label: string;
-  /** 完整请求时间 */
-  time: string;
 }
 
 export interface ChartData {
@@ -75,15 +56,8 @@ export interface ChartData {
   trendValues: number[][];
   /** 按模型聚合（顺序同 models） */
   aggs: ModelAgg[];
-  /** 散点：窗口内每条请求 */
-  points: ScatterPoint[];
   totalCredit: number;
   totalCount: number;
-}
-
-/** 7×24 全零矩阵（星期 × 小时） */
-function weekHourMatrix(): number[][] {
-  return Array.from({ length: 7 }, () => new Array(24).fill(0));
 }
 
 function emptyData(singleDay: string | null): ChartData {
@@ -95,7 +69,6 @@ function emptyData(singleDay: string | null): ChartData {
     trendXs: [],
     trendValues: [],
     aggs: [],
-    points: [],
     totalCredit: 0,
     totalCount: 0,
   };
@@ -146,8 +119,6 @@ export function buildChartData(
       share: 0,
       hours: new Array(24).fill(0),
       hourCounts: new Array(24).fill(0),
-      weekdayHours: weekHourMatrix(),
-      weekdayHourCounts: weekHourMatrix(),
     }));
     const binValues: number[][] = models.map(() => new Array(24).fill(0));
 
@@ -162,28 +133,16 @@ export function buildChartData(
     const trendValues: number[][] = models.map(() => new Array(trendXs.length).fill(0));
 
     let totalCredit = 0;
-    const points: ScatterPoint[] = [];
-    const wd = weekdayOf(singleDay) - 1;
     list.forEach((r, k) => {
       const mi = idxOf.get(canonical(r.model));
       if (mi === undefined) return;
       const h = Math.min(23, Math.max(0, Number(r.requestTime.slice(11, 13)) || 0));
-      const m = Math.min(59, Math.max(0, Number(r.requestTime.slice(14, 16)) || 0));
       const a = aggs[mi];
       a.credit += r.credit;
       a.count += 1;
       a.hours[h] += r.credit;
       a.hourCounts[h] += 1;
-      a.weekdayHours[wd][h] += r.credit;
-      a.weekdayHourCounts[wd][h] += 1;
       binValues[mi][h] += r.credit;
-      points.push({
-        model: mi,
-        x: (h * 60 + m) / 1440,
-        y: r.credit,
-        label: r.requestTime.slice(11, 16),
-        time: r.requestTime,
-      });
       // 这笔请求之后的所有趋势点都加上它（下标 0 是 00:00，请求从下标 k+1 开始）
       for (let i = k + 1; i < trendXs.length; i++) trendValues[mi][i] += r.credit;
       totalCredit += r.credit;
@@ -199,7 +158,6 @@ export function buildChartData(
       trendXs,
       trendValues,
       aggs,
-      points,
       totalCredit,
       totalCount: list.length,
     };
@@ -234,14 +192,11 @@ export function buildChartData(
     share: 0,
     hours: new Array(24).fill(0),
     hourCounts: new Array(24).fill(0),
-    weekdayHours: weekHourMatrix(),
-    weekdayHourCounts: weekHourMatrix(),
   }));
   const dayIdx = new Map(days.map((d, i) => [d, i]));
   const binValues: number[][] = models.map(() => new Array(days.length).fill(0));
 
   let totalCredit = 0;
-  const points: ScatterPoint[] = [];
   for (const r of inWindow) {
     const mi = idxOf.get(canonical(r.model));
     if (mi === undefined) continue;
@@ -254,18 +209,6 @@ export function buildChartData(
     const d = r.requestTime.slice(0, 10);
     const di = dayIdx.get(d);
     if (di !== undefined) binValues[mi][di] += r.credit;
-    const wd = weekdayOf(d) - 1;
-    a.weekdayHours[wd][h] += r.credit;
-    a.weekdayHourCounts[wd][h] += 1;
-    const mm = Math.min(59, Math.max(0, Number(r.requestTime.slice(14, 16)) || 0));
-    points.push({
-      model: mi,
-      // 多日时横坐标 = 所在日期槽 + 当天时刻占比（保留真实时刻位置，避免点堆在槽中心）
-      x: di !== undefined ? (di + (h * 60 + mm) / 1440) / days.length : 0.5,
-      y: r.credit,
-      label: `${d.slice(5)} ${r.requestTime.slice(11, 16)}`,
-      time: r.requestTime,
-    });
     totalCredit += r.credit;
   }
   for (const a of aggs) a.avg = a.count ? a.credit / a.count : 0;
@@ -285,7 +228,6 @@ export function buildChartData(
     trendXs,
     trendValues,
     aggs,
-    points,
     totalCredit,
     totalCount: inWindow.length,
   };
