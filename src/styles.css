@@ -1659,3 +1659,61 @@ tr.today td {
   max-height: 180px;
   overflow-y: auto;
 }
+
+/* 模型趋势图：图例 + 悬停提示行 */
+.model-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--border);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.model-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-legend-item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.model-legend-name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+
+.model-legend-item b {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.model-legend-total {
+  margin-left: auto;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-tip-name {
+  font-size: 9px;
+  fill: var(--text-2);
+}
+
+.model-tip-value {
+  font-size: 9px;
+  fill: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
