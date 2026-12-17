@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { UsageRow } from '../state';
+import { watchCursor } from '../cursor';
 
 type Range = 'today' | '7d' | 'cycle' | 'all';
 
@@ -114,6 +115,7 @@ export default function ModelTrend({
   /** 图例点击隐藏的模型（仅在图表内生效） */
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const wrapRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const [chartW, setChartW] = useState(640);
 
   useEffect(() => {
@@ -322,6 +324,39 @@ export default function ModelTrend({
 
   // ── 悬停读数（仅统计当前可见的模型） ──
   const hoverIdx = hover !== null && xs[hover] ? hover : null;
+
+  /** 给定客户端坐标 → 最近的数据点下标；不在绘图区内返回 null */
+  const pickIndex = (clientX: number, clientY: number): number | null => {
+    const svg = svgRef.current;
+    if (!svg || px.length === 0) return null;
+    const r = svg.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return null;
+    const x = ((clientX - r.left) / r.width) * W;
+    const y = ((clientY - r.top) / r.height) * H;
+    if (x < padL || x > W - padR || y < 0 || y > H) return null;
+    let best = 0;
+    let bestD = Infinity;
+    px.forEach((p, i) => {
+      const d = Math.abs(p - x);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+
+  // 窗口失焦时 WKWebView 收不到 mousemove：用原生光标位置兜底驱动悬停
+  useEffect(() => {
+    if (isEmpty || noVisible) return;
+    return watchCursor((pt) => {
+      if (!pt) {
+        setHover(null);
+        return;
+      }
+      setHover(pickIndex(pt.x, pt.y));
+    });
+  }, [isEmpty, noVisible, xs, series, hidden, chartW]);
   const hoverItems =
     hoverIdx === null
       ? []
@@ -371,6 +406,7 @@ export default function ModelTrend({
           <div className="detail-empty">已隐藏全部模型，点击下方图例可恢复显示</div>
         ) : (
           <svg
+            ref={svgRef}
             viewBox={`0 0 ${W} ${H}`}
             className="trend-svg"
             style={{ height: H }}
@@ -451,20 +487,7 @@ export default function ModelTrend({
                 height={H}
                 fill="transparent"
                 onMouseMove={(e) => {
-                  const svg = e.currentTarget.ownerSVGElement;
-                  if (!svg || px.length === 0) return;
-                  const r = svg.getBoundingClientRect();
-                  const cx = ((e.clientX - r.left) / r.width) * W;
-                  let best = 0;
-                  let bestD = Infinity;
-                  px.forEach((p, i) => {
-                    const d = Math.abs(p - cx);
-                    if (d < bestD) {
-                      bestD = d;
-                      best = i;
-                    }
-                  });
-                  setHover(best);
+                  setHover(pickIndex(e.clientX, e.clientY));
                 }}
                 onMouseLeave={() => setHover(null)}
               />

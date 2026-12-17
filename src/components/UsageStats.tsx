@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { UsageRow } from '../state';
+import { watchCursor } from '../cursor';
 
 type Range = 'today' | '7d' | 'cycle' | 'all';
 
@@ -113,6 +114,7 @@ export default function UsageStats({
   const [hover, setHover] = useState<number | null>(null);
   /** 图表按容器实际宽度绘制，避免等比缩放留白 */
   const wrapRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const [chartW, setChartW] = useState(640);
   useEffect(() => {
     const el = wrapRef.current;
@@ -300,6 +302,38 @@ export default function UsageStats({
   const tipX = hoverPt ? Math.min(Math.max(hoverPt.x - tipW / 2, 2), W - tipW - 2) : 0;
   const tipY = hoverPt ? Math.max(hoverPt.y - 34, 2) : 0;
 
+  /** 给定客户端坐标 → 最近的数据点下标；不在绘图区内返回 null */
+  const pickIndex = (clientX: number, clientY: number): number | null => {
+    const svg = svgRef.current;
+    if (!svg || xy.length === 0) return null;
+    const r = svg.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return null;
+    const x = ((clientX - r.left) / r.width) * W;
+    const y = ((clientY - r.top) / r.height) * H;
+    if (x < padL || x > W - padR || y < 0 || y > H) return null;
+    let best = 0;
+    let bestD = Infinity;
+    xy.forEach((p, i) => {
+      const d = Math.abs(p.x - x);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+
+  // 窗口失焦时 WKWebView 收不到 mousemove：用原生光标位置兜底驱动悬停
+  useEffect(() => {
+    return watchCursor((pt) => {
+      if (!pt) {
+        setHover(null);
+        return;
+      }
+      setHover(pickIndex(pt.x, pt.y));
+    });
+  }, [buckets, chartW]);
+
   return (
     <section className="card usage-stats">
       <div className="card-head">
@@ -350,7 +384,7 @@ export default function UsageStats({
       </div>
 
       <div className="trend-wrap" ref={wrapRef}>
-        <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg" role="img" aria-label="用量趋势">
+        <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="trend-svg" role="img" aria-label="用量趋势">
           {/* Y 轴：每档刻度都标数值 */}
           {yTicks.map((t) => (
             <g key={t.value}>
@@ -439,20 +473,7 @@ export default function UsageStats({
             height={H}
             fill="transparent"
             onMouseMove={(e) => {
-              const svg = e.currentTarget.ownerSVGElement;
-              if (!svg || xy.length === 0) return;
-              const r = svg.getBoundingClientRect();
-              const px = ((e.clientX - r.left) / r.width) * W;
-              let best = 0;
-              let bestD = Infinity;
-              xy.forEach((p, i) => {
-                const d = Math.abs(p.x - px);
-                if (d < bestD) {
-                  bestD = d;
-                  best = i;
-                }
-              });
-              setHover(best);
+              setHover(pickIndex(e.clientX, e.clientY));
             }}
             onMouseLeave={() => setHover(null)}
           />
