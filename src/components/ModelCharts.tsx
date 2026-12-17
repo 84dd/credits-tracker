@@ -1107,7 +1107,8 @@ export default function ModelCharts({
   cycleStart: string;
   cycleEnd: string;
 }) {
-  const [range, setRange] = useState<Range>('today');
+  // 默认看全部记录（用户更关心累计分布，而不是只有今天的数据）
+  const [range, setRange] = useState<Range>('all');
   const [view, setView] = useState<View>('trend');
   /** 图例点击隐藏的模型（对所有视图生效） */
   const [hidden, setHidden] = useState<Set<string>>(new Set());
