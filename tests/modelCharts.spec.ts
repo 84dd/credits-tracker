@@ -97,6 +97,29 @@ describe('buildChartData 单日', () => {
     expect(d.points[2].model).toBe(ai);
     expect(d.points[2].y).toBe(1);
   });
+
+  it('热力矩阵：单日的所有请求落在该星期这一行，行列合计与模型聚合一致', () => {
+    const d = buildChartData(rows, '2026-12-17', []);
+    // 2026-12-17 是周四（下标 3）
+    const ai = d.models.findIndex((m) => m.name === 'a');
+    const agg = d.aggs[ai];
+    expect(agg.weekdayHours.length).toBe(7);
+    expect(agg.weekdayHours.every((r) => r.length === 24)).toBe(true);
+    expect(agg.weekdayHours[3][9]).toBe(2);
+    expect(agg.weekdayHours[3][10]).toBe(1);
+    expect(agg.weekdayHourCounts[3][9]).toBe(1);
+    expect(agg.weekdayHourCounts[3][10]).toBe(1);
+    // 其余星期为 0
+    for (let wd = 0; wd < 7; wd++) {
+      if (wd === 3) continue;
+      expect(agg.weekdayHours[wd].every((v) => v === 0)).toBe(true);
+    }
+    // 每行合计 = 该模型的 hours
+    for (let h = 0; h < 24; h++) {
+      const colSum = agg.weekdayHours.reduce((n, r) => n + r[h], 0);
+      expect(colSum).toBe(agg.hours[h]);
+    }
+  });
 });
 
 describe('buildChartData 多日', () => {
@@ -155,5 +178,18 @@ describe('buildChartData 多日', () => {
     expect(p0!.y).toBe(5);
     const p2 = d.points.find((p) => p.label === '12-17 11:00');
     expect(p2!.x).toBeCloseTo((2 + (11 * 60) / 1440) / 3);
+  });
+
+  it('热力矩阵：多日按各自星期归行', () => {
+    const d = buildChartData(rows, null, days);
+    const ai = d.models.findIndex((m) => m.name === 'a');
+    const agg = d.aggs[ai];
+    // 2026-12-15 周二（1），2026-12-17 周四（3）
+    expect(agg.weekdayHours[1][9]).toBe(5);
+    expect(agg.weekdayHours[3][10]).toBe(2);
+    expect(agg.weekdayHourCounts[1][9]).toBe(1);
+    expect(agg.weekdayHourCounts[3][10]).toBe(1);
+    // 未出现过的星期保持全零
+    expect(agg.weekdayHours[0].every((v) => v === 0)).toBe(true);
   });
 });

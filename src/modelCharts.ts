@@ -1,4 +1,5 @@
 import type { UsageRow } from './state';
+import { weekdayOf } from './core/date';
 
 /** 模型配色：前 10 个模型各自一种颜色，其余合并为「其他」 */
 export const PALETTE = [
@@ -40,6 +41,10 @@ export interface ModelAgg {
   hours: number[];
   /** 24 个小时各自的请求次数 */
   hourCounts: number[];
+  /** 星期 × 小时 的积分矩阵：7 行（0=周一 … 6=周日）× 24 列 */
+  weekdayHours: number[][];
+  /** 星期 × 小时 的请求次数矩阵 */
+  weekdayHourCounts: number[][];
 }
 
 /** 散点图上的一个请求 */
@@ -74,6 +79,11 @@ export interface ChartData {
   points: ScatterPoint[];
   totalCredit: number;
   totalCount: number;
+}
+
+/** 7×24 全零矩阵（星期 × 小时） */
+function weekHourMatrix(): number[][] {
+  return Array.from({ length: 7 }, () => new Array(24).fill(0));
 }
 
 function emptyData(singleDay: string | null): ChartData {
@@ -136,6 +146,8 @@ export function buildChartData(
       share: 0,
       hours: new Array(24).fill(0),
       hourCounts: new Array(24).fill(0),
+      weekdayHours: weekHourMatrix(),
+      weekdayHourCounts: weekHourMatrix(),
     }));
     const binValues: number[][] = models.map(() => new Array(24).fill(0));
 
@@ -151,6 +163,7 @@ export function buildChartData(
 
     let totalCredit = 0;
     const points: ScatterPoint[] = [];
+    const wd = weekdayOf(singleDay) - 1;
     list.forEach((r, k) => {
       const mi = idxOf.get(canonical(r.model));
       if (mi === undefined) return;
@@ -161,6 +174,8 @@ export function buildChartData(
       a.count += 1;
       a.hours[h] += r.credit;
       a.hourCounts[h] += 1;
+      a.weekdayHours[wd][h] += r.credit;
+      a.weekdayHourCounts[wd][h] += 1;
       binValues[mi][h] += r.credit;
       points.push({
         model: mi,
@@ -219,6 +234,8 @@ export function buildChartData(
     share: 0,
     hours: new Array(24).fill(0),
     hourCounts: new Array(24).fill(0),
+    weekdayHours: weekHourMatrix(),
+    weekdayHourCounts: weekHourMatrix(),
   }));
   const dayIdx = new Map(days.map((d, i) => [d, i]));
   const binValues: number[][] = models.map(() => new Array(days.length).fill(0));
@@ -237,6 +254,9 @@ export function buildChartData(
     const d = r.requestTime.slice(0, 10);
     const di = dayIdx.get(d);
     if (di !== undefined) binValues[mi][di] += r.credit;
+    const wd = weekdayOf(d) - 1;
+    a.weekdayHours[wd][h] += r.credit;
+    a.weekdayHourCounts[wd][h] += 1;
     const mm = Math.min(59, Math.max(0, Number(r.requestTime.slice(14, 16)) || 0));
     points.push({
       model: mi,

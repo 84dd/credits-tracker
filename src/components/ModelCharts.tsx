@@ -7,11 +7,20 @@ import {
   type ChartData,
   type ModelMeta,
 } from '../modelCharts';
-import { smoothSegments } from './svgPath';
+import { smoothSegments, smoothPath } from './svgPath';
 import { useChartWidth, useChartHover } from './useChart';
 
 type Range = 'today' | '7d' | 'cycle' | 'all';
-type View = 'trend' | 'bar' | 'donut' | 'rank' | 'heat' | 'scatter';
+type View =
+  | 'trend'
+  | 'line'
+  | 'bar'
+  | 'pie'
+  | 'donut'
+  | 'rank'
+  | 'heat'
+  | 'heatmap'
+  | 'scatter';
 
 const RANGE_LABEL: Record<Range, string> = {
   today: '今天',
@@ -22,12 +31,17 @@ const RANGE_LABEL: Record<Range, string> = {
 
 const VIEWS: Array<{ key: View; label: string }> = [
   { key: 'trend', label: '趋势' },
+  { key: 'line', label: '折线' },
   { key: 'bar', label: '柱状' },
+  { key: 'pie', label: '饼图' },
   { key: 'donut', label: '占比' },
   { key: 'rank', label: '排行' },
   { key: 'heat', label: '时段' },
+  { key: 'heatmap', label: '热力' },
   { key: 'scatter', label: '散点' },
 ];
+
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'] as const;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const isoOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -248,6 +262,175 @@ function AreaChart({
             h={tipH}
             title={data.singleDay ? xs[hoverIdx].full : xs[hoverIdx].full.slice(5)}
             total={fmt(totals[hoverIdx])}
+            items={items}
+          />
+        </g>
+      )}
+
+      <rect
+        x={0}
+        y={0}
+        width={W}
+        height={H}
+        fill="transparent"
+        onMouseMove={(e) => setHover(pick(e.clientX, e.clientY))}
+        onMouseLeave={() => setHover(null)}
+      />
+    </svg>
+  );
+}
+
+/** 折线：每个模型一条线，按小时 / 按天 */
+function LineChart({
+  data,
+  visible,
+  chartW,
+}: {
+  data: ChartData;
+  visible: VisibleModel[];
+  chartW: number;
+}) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const { bins } = data;
+  const W = Math.max(320, chartW);
+  const H = 148;
+  const padL = 40;
+  const padR = 14;
+  const padT = 10;
+  const padB = 20;
+  const plotH = H - padT - padB;
+  const plotW = W - padL - padR;
+  const baseY = padT + plotH;
+  const n = bins.length;
+  const slot = plotW / Math.max(1, n);
+  /** 数据点落在桶中心，与柱状图对齐 */
+  const cx = (i: number) => padL + (i + 0.5) * slot;
+
+  const series = visible.map((v) => ({
+    name: v.name,
+    color: v.color,
+    values: data.binValues[v.index],
+  }));
+  const maxV = series.reduce(
+    (m, s) => s.values.reduce((mm, val) => (val > mm ? val : mm), m),
+    0.0001,
+  );
+  const py = (v: number) => padT + plotH * (1 - v / maxV);
+
+  const yTicks = [0, 1 / 3, 2 / 3, 1].map((f) => ({
+    value: maxV * f,
+    y: padT + plotH * (1 - f),
+  }));
+
+  const xTicks = (() => {
+    if (n === 0) return [] as Array<{ x: number; label: string }>;
+    if (data.singleDay) {
+      return [0, 6, 12, 18].map((h) => ({ x: cx(h), label: bins[h].label }));
+    }
+    if (n <= 10) return bins.map((b, i) => ({ x: cx(i), label: b.label }));
+    const idx = [0, Math.floor((n - 1) / 2), n - 1];
+    return idx.map((i) => ({ x: cx(i), label: bins[i].label }));
+  })();
+
+  const { hover, setHover, pick } = useChartHover(
+    svgRef,
+    { W, H, padL, padR },
+    (x) => {
+      if (n === 0) return null;
+      const i = Math.floor((x - padL) / slot);
+      return Math.min(n - 1, Math.max(0, i));
+    },
+    [bins, data, visible, chartW],
+  );
+
+  const hoverIdx = hover !== null && bins[hover] ? hover : null;
+  const totals = hoverIdx === null
+    ? 0
+    : visible.reduce((sum, v) => sum + data.binValues[v.index][hoverIdx], 0);
+  const items = hoverIdx === null ? [] : tipRows(data, visible, (v) => data.binValues[v.index][hoverIdx]);
+  const tipW = 132;
+  const tipH = items.length === 0 ? 30 : 18 + (items.length + 1) * 11 + 6;
+  const tipX =
+    hoverIdx === null ? 0 : Math.min(Math.max(cx(hoverIdx) - tipW / 2, 2), W - tipW - 2);
+
+  return (
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="trend-svg" style={{ height: H }} role="img" aria-label="模型折线图">
+      {yTicks.map((t) => {
+        const gy = Math.round(t.y) + 0.5;
+        return (
+          <g key={t.value}>
+            <line x1={padL} x2={W - padR} y1={gy} y2={gy} className="trend-grid" />
+            <text x={padL - 6} y={gy + 3} className="trend-axis" textAnchor="end">
+              {axisNum(t.value)}
+            </text>
+          </g>
+        );
+      })}
+
+      <defs>
+        <clipPath id="model-line-clip">
+          <rect x={padL} y={padT} width={plotW} height={plotH} />
+        </clipPath>
+      </defs>
+
+      <g clipPath="url(#model-line-clip)">
+        {series.map((s) => {
+          const pts = s.values.map((val, i) => ({ x: cx(i), y: py(val) }));
+          const d = smoothPath(pts);
+          if (!d) return null;
+          return (
+            <g key={s.name}>
+              {n > 1 && (
+                <path
+                  d={d}
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth={1.6}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              )}
+              {n > 1 &&
+                n <= 14 &&
+                pts.map((p, i) => (
+                  <circle key={i} cx={p.x} cy={p.y} r={1.8} fill={s.color} fillOpacity={0.9} />
+                ))}
+              {n === 1 && <circle cx={pts[0].x} cy={pts[0].y} r={2.6} fill={s.color} />}
+            </g>
+          );
+        })}
+      </g>
+
+      <line
+        x1={padL}
+        x2={W - padR}
+        y1={Math.round(baseY) + 0.5}
+        y2={Math.round(baseY) + 0.5}
+        className="trend-grid"
+      />
+
+      {xTicks.map((t) => (
+        <text key={t.label} x={Math.round(t.x)} y={H - 5} className="trend-axis" textAnchor="middle">
+          {t.label}
+        </text>
+      ))}
+
+      {hoverIdx !== null && (
+        <g>
+          <line
+            x1={Math.round(cx(hoverIdx)) + 0.5}
+            x2={Math.round(cx(hoverIdx)) + 0.5}
+            y1={padT}
+            y2={baseY}
+            className="trend-guide"
+          />
+          <TipBox
+            x={tipX}
+            y={2}
+            w={tipW}
+            h={tipH}
+            title={bins[hoverIdx].full}
+            total={fmt(totals)}
             items={items}
           />
         </g>
@@ -591,6 +774,168 @@ function DonutView({
   );
 }
 
+/** 饼图：整圆切片（无中空）+ 右侧明细 */
+function PieView({
+  data,
+  visible,
+}: {
+  data: ChartData;
+  visible: VisibleModel[];
+}) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const W = 200;
+  const H = 168;
+  const cx = 100;
+  const cy = 84;
+  const r = 66;
+
+  const slices = visible
+    .map((v) => {
+      const a = data.aggs[v.index];
+      return { name: v.name, color: v.color, credit: a.credit, count: a.count };
+    })
+    .filter((s) => s.credit > 0);
+  const total = slices.reduce((n, s) => n + s.credit, 0);
+  const totalCount = slices.reduce((n, s) => n + s.count, 0);
+
+  let acc = 0;
+  const segs = slices.map((s) => {
+    const share = total > 0 ? s.credit / total : 0;
+    const start = acc;
+    acc += share * 360;
+    return { ...s, share, start, end: acc };
+  });
+
+  const polar = (rad: number, deg: number) => {
+    const a = ((deg - 90) * Math.PI) / 180;
+    return { x: cx + rad * Math.cos(a), y: cy + rad * Math.sin(a) };
+  };
+
+  const slicePath = (start: number, end: number) => {
+    const sweep = end - start;
+    const large = sweep > 180 ? 1 : 0;
+    const p0 = polar(r, start);
+    const p1 = polar(r, end);
+    return (
+      `M${cx},${cy} L${p0.x.toFixed(2)},${p0.y.toFixed(2)}` +
+      ` A${r},${r} 0 ${large} 1 ${p1.x.toFixed(2)},${p1.y.toFixed(2)} Z`
+    );
+  };
+
+  const { hover, setHover, pick } = useChartHover(
+    svgRef,
+    { W, H, padL: 0, padR: 0 },
+    (x, y) => {
+      if (segs.length === 0) return null;
+      const dx = x - cx;
+      const dy = y - cy;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d > r + 2) return null;
+      const ang = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
+      const i = segs.findIndex((s) => ang >= s.start && ang < s.end);
+      return i >= 0 ? i : null;
+    },
+    [data, visible],
+  );
+
+  const hoverSlice = hover !== null && segs[hover] ? hover : null;
+  const active = hoverSlice !== null ? segs[hoverSlice] : null;
+
+  return (
+    <div className="donut-wrap">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${W} ${H}`}
+        className="donut-svg"
+        style={{ width: W, height: H }}
+        role="img"
+        aria-label="模型饼图"
+      >
+        {segs.length === 1 ? (
+          <circle cx={cx} cy={cy} r={r} fill={segs[0].color} fillOpacity={0.95} />
+        ) : (
+          segs.map((s, i) => (
+            <path
+              key={s.name}
+              d={slicePath(s.start, s.end)}
+              fill={s.color}
+              fillOpacity={hoverSlice === null || hoverSlice === i ? 0.95 : 0.32}
+              stroke="var(--surface)"
+              strokeWidth={1.5}
+            />
+          ))
+        )}
+
+        {/* 切片内标注百分比（大块常显整数，小切片悬停时显示一位小数） */}
+        {segs.map((s, i) => {
+          const isActive = hoverSlice === i;
+          if (s.share < 0.08 && !isActive) return null;
+          const p = polar(r * 0.62, (s.start + s.end) / 2);
+          return (
+            <text
+              key={s.name}
+              x={p.x}
+              y={p.y + 3}
+              className="pie-pct"
+              textAnchor="middle"
+              opacity={hoverSlice === null || isActive ? 1 : 0.45}
+              pointerEvents="none"
+            >
+              {s.share >= 0.08 ? `${Math.round(s.share * 100)}%` : `${(s.share * 100).toFixed(1)}%`}
+            </text>
+          );
+        })}
+
+        <rect
+          x={0}
+          y={0}
+          width={W}
+          height={H}
+          fill="transparent"
+          onMouseMove={(e) => setHover(pick(e.clientX, e.clientY))}
+          onMouseLeave={() => setHover(null)}
+        />
+      </svg>
+
+      <div className="pie-side">
+        {active ? (
+          <div className="pie-active">
+            <i style={{ background: active.color }} />
+            <span className="donut-name" title={active.name}>
+              {clip(active.name, 14)}
+            </span>
+            <span className="donut-credit">{fmt(active.credit)}</span>
+            <span className="donut-pct">{(active.share * 100).toFixed(1)}%</span>
+          </div>
+        ) : (
+          <div className="pie-active pie-sum">
+            <span className="donut-name">合计</span>
+            <span className="donut-credit">{fmt(total)}</span>
+            <span className="donut-pct">{totalCount} 次</span>
+          </div>
+        )}
+        <div className="donut-list">
+          {segs.map((s, i) => (
+            <div
+              key={s.name}
+              className={`donut-row${hoverSlice === i ? ' on' : ''}`}
+              onMouseEnter={() => setHover(i)}
+              onMouseLeave={() => setHover(null)}
+            >
+              <i style={{ background: s.color }} />
+              <span className="donut-name" title={s.name}>
+                {s.name}
+              </span>
+              <span className="donut-credit">{fmt(s.credit)}</span>
+              <span className="donut-pct">{(s.share * 100).toFixed(1)}%</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 排行：横向条形 */
 function RankView({ data, visible }: { data: ChartData; visible: VisibleModel[] }) {
   const rows = visible.map((v) => data.aggs[v.index]);
@@ -740,6 +1085,172 @@ function HourHeat({
           <text x={tipX + 8} y={tipY + 25} className="trend-tip-value">
             {fmt(hoverAgg.hours[hoverCol])} 分 · {hoverAgg.hourCounts[hoverCol]} 次
           </text>
+        </g>
+      )}
+
+      <rect
+        x={0}
+        y={0}
+        width={W}
+        height={H}
+        fill="transparent"
+        onMouseMove={(e) => setHover(pick(e.clientX, e.clientY))}
+        onMouseLeave={() => setHover(null)}
+      />
+    </svg>
+  );
+}
+
+/**
+ * 热力：星期 × 24 小时 的消耗强度方格
+ * 每格颜色 = 该时段消耗最多的模型（可见模型里），深浅 = 积分占比
+ */
+function WeekHeat({
+  data,
+  visible,
+  chartW,
+}: {
+  data: ChartData;
+  visible: VisibleModel[];
+  chartW: number;
+}) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const W = Math.max(320, chartW);
+  const labelW = 28;
+  const rightPad = 8;
+  const top = 16;
+  const bottom = 2;
+  const cellW = (W - labelW - rightPad) / 24;
+  const cellH = 17;
+  const H = top + 7 * cellH + bottom;
+
+  // 每格：可见模型按积分汇总，取消耗最大的模型决定色相
+  const cells = Array.from({ length: 7 }, (_, d) =>
+    Array.from({ length: 24 }, (_, h) => {
+      let credit = 0;
+      let count = 0;
+      let topModel: VisibleModel | null = null;
+      let topCredit = 0;
+      for (const v of visible) {
+        const a = data.aggs[v.index];
+        const c = a.weekdayHours[d][h];
+        if (c > 0) {
+          credit += c;
+          count += a.weekdayHourCounts[d][h];
+          if (c > topCredit) {
+            topCredit = c;
+            topModel = v;
+          }
+        }
+      }
+      return { credit, count, topModel, topCredit };
+    }),
+  );
+  let max = 0.0001;
+  for (const row of cells) for (const c of row) if (c.credit > max) max = c.credit;
+
+  // 24 列的整数像素边界：格子落在整像素上，1x 屏不会出现半透明毛边
+  const colEdges = Array.from({ length: 25 }, (_, h) => Math.round(labelW + h * cellW));
+  const colW = (h: number) => colEdges[h + 1] - colEdges[h];
+
+  const { hover, setHover, pick } = useChartHover(
+    svgRef,
+    { W, H, padL: labelW, padR: rightPad },
+    (x, y) => {
+      const h = Math.floor((x - labelW) / cellW);
+      const d = Math.floor((y - top) / cellH);
+      if (h < 0 || h > 23 || d < 0 || d > 6) return null;
+      return d * 24 + h;
+    },
+    [data, visible, chartW],
+  );
+
+  const hoverD = hover !== null ? Math.floor(hover / 24) : null;
+  const hoverH = hover !== null ? hover % 24 : null;
+  const hoverCell = hoverD !== null && hoverH !== null ? cells[hoverD][hoverH] : null;
+  const tipW = 178;
+  const tipH = hoverCell && hoverCell.topModel ? 47 : 30;
+  const tipX =
+    hoverH === null
+      ? 0
+      : Math.min(
+          Math.max(labelW + (hoverH + 0.5) * cellW - tipW / 2, 2),
+          W - tipW - 2,
+        );
+  const tipY =
+    hoverD === null
+      ? 0
+      : top + hoverD * cellH + cellH + 4 + tipH > H
+        ? Math.max(2, top + hoverD * cellH - tipH - 4)
+        : top + hoverD * cellH + cellH + 4;
+
+  return (
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="trend-svg" style={{ height: H }} role="img" aria-label="模型热力图">
+      {[0, 3, 6, 9, 12, 15, 18, 21].map((h) => (
+        <text
+          key={h}
+          x={Math.round((colEdges[h] + colEdges[h + 1]) / 2)}
+          y={10}
+          className="trend-axis"
+          textAnchor="middle"
+        >
+          {pad(h)}
+        </text>
+      ))}
+
+      {WEEKDAYS.map((wd, d) => (
+        <text
+          key={wd}
+          x={labelW - 7}
+          y={top + d * cellH + 12}
+          className="heat-row-label"
+          textAnchor="end"
+        >
+          {wd}
+        </text>
+      ))}
+
+      {cells.map((row, d) =>
+        row.map((c, h) => {
+          const active = hoverD === d && hoverH === h;
+          const ratio = c.credit > 0 ? Math.min(1, c.credit / max) : 0;
+          return (
+            <rect
+              key={`${d}-${h}`}
+              x={colEdges[h] + 1}
+              y={top + d * cellH + 1}
+              width={Math.max(1, colW(h) - 2)}
+              height={cellH - 2}
+              rx={2}
+              fill={c.topModel ? c.topModel.color : 'var(--surface-2)'}
+              fillOpacity={c.topModel ? 0.16 + 0.78 * ratio : 0.55}
+              stroke={active ? 'var(--text-1)' : 'none'}
+              strokeWidth={active ? 1 : 0}
+            />
+          );
+        }),
+      )}
+
+      {hoverCell && hoverD !== null && hoverH !== null && (
+        <g className="trend-hover" pointerEvents="none">
+          <rect x={tipX} y={tipY} width={tipW} height={tipH} rx={6} className="trend-tip" />
+          <text x={tipX + 8} y={tipY + 13} className="trend-tip-time">
+            周{WEEKDAYS[hoverD]} {pad(hoverH)}:00–{pad((hoverH + 1) % 24)}:00
+          </text>
+          {hoverCell.topModel ? (
+            <>
+              <text x={tipX + 8} y={tipY + 27} className="trend-tip-value">
+                {fmt(hoverCell.credit)} 分 · {hoverCell.count} 次
+              </text>
+              <text x={tipX + 8} y={tipY + 40} className="trend-tip-time">
+                主要：{clip(hoverCell.topModel.name, 13)} · {fmt(hoverCell.topCredit)} 分
+              </text>
+            </>
+          ) : (
+            <text x={tipX + 8} y={tipY + 25} className="trend-tip-value">
+              无消耗
+            </text>
+          )}
         </g>
       )}
 
@@ -951,7 +1462,8 @@ function ScatterView({
 
 /**
  * 模型统计图表：同一份区间数据切换多种表现方式
- * 趋势（堆叠面积）/ 柱状（按小时或按天堆叠）/ 占比（环形）/ 排行（横向条）/ 时段（模型×小时热力）/ 散点（单次请求）
+ * 趋势（堆叠面积）/ 折线（每模型一条线）/ 柱状（按小时或按天堆叠）/ 饼图（实心切片）/
+ * 占比（环形）/ 排行（横向条）/ 时段（模型×小时热力）/ 热力（星期×小时）/ 散点（单次请求）
  */
 export default function ModelCharts({
   rows,
@@ -1075,14 +1587,20 @@ export default function ModelCharts({
           <div className="detail-empty">已隐藏全部模型，点击下方图例可恢复显示</div>
         ) : view === 'trend' ? (
           <AreaChart data={data} visible={visible} chartW={chartW} />
+        ) : view === 'line' ? (
+          <LineChart data={data} visible={visible} chartW={chartW} />
         ) : view === 'bar' ? (
           <BarChart data={data} visible={visible} chartW={chartW} />
+        ) : view === 'pie' ? (
+          <PieView data={data} visible={visible} />
         ) : view === 'donut' ? (
           <DonutView data={data} visible={visible} />
         ) : view === 'rank' ? (
           <RankView data={data} visible={visible} />
         ) : view === 'heat' ? (
           <HourHeat data={data} visible={visible} chartW={chartW} />
+        ) : view === 'heatmap' ? (
+          <WeekHeat data={data} visible={visible} chartW={chartW} />
         ) : (
           <ScatterView data={data} visible={visible} chartW={chartW} />
         )}
