@@ -7,6 +7,7 @@ import CalendarBoard from './components/CalendarBoard';
 import ActivityHeatmap from './components/ActivityHeatmap';
 import UsageStats from './components/UsageStats';
 import ModelCharts from './components/ModelCharts';
+import { ModelIcon } from './components/ModelIcon';
 import type { CycleConfig } from './core/types';
 import {
   accountName,
@@ -1207,8 +1208,11 @@ export default function App() {
                     title="点击查看该模型在全部 / 当前日期的统计与明细"
                   >
                     <div className="model-row-top">
-                      <span className="model-name" title={g.name}>
-                        {g.name}
+                      <span className="model-name-wrap">
+                        <ModelIcon name={g.name} size={18} />
+                        <span className="model-name" title={g.name}>
+                          {g.name}
+                        </span>
                       </span>
                       <span className="model-stats">
                         <b>{fmt(g.credit)}</b> 分 · {g.count} 次 · {share >= 99.95 ? 100 : share.toFixed(1)}%

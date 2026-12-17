@@ -991,12 +991,24 @@ tr.today td {
   gap: 10px;
 }
 
+.model-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.model-icon {
+  line-height: 0;
+}
+
 .model-name {
   font-size: 12px;
   color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .model-stats {
