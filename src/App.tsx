@@ -1099,6 +1099,31 @@ export default function App() {
           onExport={() => void doExport()}
         />
 
+        <div ref={usageRef}>
+          {usageRows && usageRows.length > 0 && (
+            <UsageStats
+              rows={usageRows}
+              focusDate={focusDate}
+              onFocusChange={setFocusDate}
+              cycleStart={account.config.periodStart}
+              cycleEnd={account.config.periodEnd}
+            />
+          )}
+        </div>
+
+        {account.history && Object.keys(account.history).length > 0 && (
+          <ActivityHeatmap
+            history={account.history}
+            selected={focusDate}
+            onSelect={(d) => {
+              setFocusDate(d);
+              requestAnimationFrame(() =>
+                usageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+              );
+            }}
+          />
+        )}
+
         {usage && usage.length > 0 && (
           <section className="card">
             <div className="card-head">
@@ -1253,31 +1278,6 @@ export default function App() {
               })}
             </div>
           </section>
-        )}
-
-        <div ref={usageRef}>
-          {usageRows && usageRows.length > 0 && (
-            <UsageStats
-              rows={usageRows}
-              focusDate={focusDate}
-              onFocusChange={setFocusDate}
-              cycleStart={account.config.periodStart}
-              cycleEnd={account.config.periodEnd}
-            />
-          )}
-        </div>
-
-        {account.history && Object.keys(account.history).length > 0 && (
-          <ActivityHeatmap
-            history={account.history}
-            selected={focusDate}
-            onSelect={(d) => {
-              setFocusDate(d);
-              requestAnimationFrame(() =>
-                usageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-              );
-            }}
-          />
         )}
 
         <div className="footnote">
