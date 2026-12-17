@@ -283,6 +283,8 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   /** 热力图选中的日期：选中后用量统计展示该日 */
   const [focusDate, setFocusDate] = useState<string | null>(null);
+  /** 模型构成里点选的模型：用量统计只看该模型 */
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const usageRef = useRef<HTMLDivElement>(null);
   /** 周期内的请求明细（趋势、明细表、模型构成都从这里派生） */
   const [usageRows, setUsageRows] = useState<UsageRow[] | null>(null);
@@ -1097,6 +1099,8 @@ export default function App() {
               onFocusChange={setFocusDate}
               cycleStart={account.config.periodStart}
               cycleEnd={account.config.periodEnd}
+              modelFilter={selectedModel}
+              onModelChange={setSelectedModel}
             />
           )}
         </div>
@@ -1122,6 +1126,15 @@ export default function App() {
               <div className="card-title-group">
                 <span className="card-title">模型构成</span>
                 <span className="card-note">{focusDate ?? '全部'}</span>
+                {selectedModel && (
+                  <button
+                    className="chip active"
+                    title="清除模型筛选"
+                    onClick={() => setSelectedModel(null)}
+                  >
+                    {selectedModel} ✕
+                  </button>
+                )}
               </div>
               <span className="card-note">
                 {usage.length} 个模型 · {usage.reduce((n, g) => n + g.count, 0)} 次 ·{' '}
@@ -1134,8 +1147,31 @@ export default function App() {
                 const share = (g.credit / total) * 100;
                 const avg = g.credit / g.count;
                 const recent = g.last.slice(5, 16);
+                const select = () => {
+                  const next = selectedModel === g.name ? null : g.name;
+                  setSelectedModel(next);
+                  // 只在选中时滚动到用量统计，取消选择不打断
+                  if (next) {
+                    requestAnimationFrame(() =>
+                      usageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                    );
+                  }
+                };
                 return (
-                  <div className="model-row" key={g.name}>
+                  <div
+                    className={`model-row${selectedModel === g.name ? ' selected' : ''}`}
+                    key={g.name}
+                    onClick={select}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        select();
+                      }
+                    }}
+                    title="点击查看该模型在当前范围的明细"
+                  >
                     <div className="model-row-top">
                       <span className="model-name" title={g.name}>
                         {g.name}

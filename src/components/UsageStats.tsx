@@ -97,6 +97,8 @@ export default function UsageStats({
   onFocusChange,
   cycleStart,
   cycleEnd,
+  modelFilter,
+  onModelChange,
 }: {
   rows: UsageRow[];
   /** 从热力图选中的某一天；非空时覆盖周期选择 */
@@ -105,6 +107,9 @@ export default function UsageStats({
   /** 当前计费周期边界（周期起点 / 重置日，重置日不含） */
   cycleStart: string;
   cycleEnd: string;
+  /** 从模型构成点进来的模型筛选；非空时整个面板只统计该模型 */
+  modelFilter: string | null;
+  onModelChange: (m: string | null) => void;
 }) {
   const [range, setRange] = useState<Range>('today');
   const [open, setOpen] = useState(false);
@@ -126,23 +131,36 @@ export default function UsageStats({
   /** 实际生效的日期范围：热力图选中日优先 */
   const singleDay = focusDate ?? (range === 'today' ? todayISO() : null);
 
+  // 点进某个模型时自动展开明细并切到按次视图，否则看不到任何反馈
+  useEffect(() => {
+    if (modelFilter) {
+      setOpen(true);
+      setDetailMode('request');
+    }
+  }, [modelFilter]);
+
   const filtered = useMemo(() => {
-    if (singleDay) return rows.filter((r) => r.requestTime.slice(0, 10) === singleDay);
-    if (range === 'cycle') {
-      return rows.filter((r) => {
+    let list: UsageRow[];
+    if (singleDay) {
+      list = rows.filter((r) => r.requestTime.slice(0, 10) === singleDay);
+    } else if (range === 'cycle') {
+      list = rows.filter((r) => {
         const d = r.requestTime.slice(0, 10);
         return d >= cycleStart && d < cycleEnd;
       });
+    } else if (range === 'all') {
+      list = rows;
+    } else {
+      const today = new Date(`${todayISO()}T00:00:00`);
+      const from = new Date(today);
+      from.setDate(from.getDate() - 6);
+      const fromStr = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(
+        from.getDate(),
+      ).padStart(2, '0')}`;
+      list = rows.filter((r) => r.requestTime.slice(0, 10) >= fromStr);
     }
-    if (range === 'all') return rows;
-    const today = new Date(`${todayISO()}T00:00:00`);
-    const from = new Date(today);
-    from.setDate(from.getDate() - 6);
-    const fromStr = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(
-      from.getDate(),
-    ).padStart(2, '0')}`;
-    return rows.filter((r) => r.requestTime.slice(0, 10) >= fromStr);
-  }, [rows, range, singleDay, cycleStart, cycleEnd]);
+    return modelFilter ? list.filter((r) => r.model === modelFilter) : list;
+  }, [rows, range, singleDay, cycleStart, cycleEnd, modelFilter]);
 
   const buckets = useMemo<Bucket[]>(() => {
     if (singleDay) {
@@ -308,6 +326,15 @@ export default function UsageStats({
           <span className="card-note">{periodLabel}</span>
         </div>
         <div className="chips">
+          {modelFilter && (
+            <button
+              className="chip active"
+              title="清除模型筛选"
+              onClick={() => onModelChange(null)}
+            >
+              {modelFilter} ✕
+            </button>
+          )}
           {focusDate && (
             <button className="chip active" onClick={() => onFocusChange(null)}>
               {focusDate.slice(5)} ✕
