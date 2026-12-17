@@ -79,6 +79,23 @@ describe('buildChartData 单日', () => {
     const d = buildChartData(rows, '2026-12-01', []);
     expect(d.models).toEqual([]);
     expect(d.trendXs).toEqual([]);
+    expect(d.points).toEqual([]);
+  });
+
+  it('散点：每条请求一个点，x 为当天时刻占比、y 为单次积分', () => {
+    const d = buildChartData(rows, '2026-12-17', []);
+    expect(d.points.length).toBe(3);
+    const ai = d.models.findIndex((m) => m.name === 'a');
+    const bi = d.models.findIndex((m) => m.name === 'b');
+    const p0 = d.points[0];
+    expect(p0.model).toBe(ai);
+    expect(p0.y).toBe(2);
+    expect(p0.label).toBe('09:15');
+    expect(p0.x).toBeCloseTo((9 * 60 + 15) / 1440);
+    expect(d.points[1].model).toBe(bi);
+    expect(d.points[1].label).toBe('10:30');
+    expect(d.points[2].model).toBe(ai);
+    expect(d.points[2].y).toBe(1);
   });
 });
 
@@ -125,5 +142,18 @@ describe('buildChartData 多日', () => {
     const d = buildChartData(rows, null, ['2026-12-01']);
     expect(d.models).toEqual([]);
     expect(d.bins).toEqual([]);
+    expect(d.points).toEqual([]);
+  });
+
+  it('散点：多日横坐标按日期槽内真实时刻分布', () => {
+    const d = buildChartData(rows, null, days);
+    expect(d.points.length).toBe(3);
+    // 12-15 09:00 → 第 0 天槽内 (9*60)/1440
+    const p0 = d.points.find((p) => p.label === '12-15 09:00');
+    expect(p0).toBeTruthy();
+    expect(p0!.x).toBeCloseTo((0 + (9 * 60) / 1440) / 3);
+    expect(p0!.y).toBe(5);
+    const p2 = d.points.find((p) => p.label === '12-17 11:00');
+    expect(p2!.x).toBeCloseTo((2 + (11 * 60) / 1440) / 3);
   });
 });

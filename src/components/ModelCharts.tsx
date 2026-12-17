@@ -11,7 +11,7 @@ import { smoothSegments } from './svgPath';
 import { useChartWidth, useChartHover } from './useChart';
 
 type Range = 'today' | '7d' | 'cycle' | 'all';
-type View = 'trend' | 'bar' | 'donut' | 'rank' | 'heat';
+type View = 'trend' | 'bar' | 'donut' | 'rank' | 'heat' | 'scatter';
 
 const RANGE_LABEL: Record<Range, string> = {
   today: '今天',
@@ -26,6 +26,7 @@ const VIEWS: Array<{ key: View; label: string }> = [
   { key: 'donut', label: '占比' },
   { key: 'rank', label: '排行' },
   { key: 'heat', label: '时段' },
+  { key: 'scatter', label: '散点' },
 ];
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -756,8 +757,201 @@ function HourHeat({
 }
 
 /**
+ * 散点：每条请求一个点
+ * 横轴 = 时刻（单日 00–24）或日期（多日各天），纵轴 = 单次积分，颜色 = 模型
+ */
+function ScatterView({
+  data,
+  visible,
+  chartW,
+}: {
+  data: ChartData;
+  visible: VisibleModel[];
+  chartW: number;
+}) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const W = Math.max(320, chartW);
+  const H = 148;
+  const padL = 40;
+  const padR = 14;
+  const padT = 12;
+  const padB = 20;
+  const plotH = H - padT - padB;
+  const plotW = W - padL - padR;
+  const baseY = padT + plotH;
+
+  // 只画可见模型的点
+  const visibleIdx = new Set(visible.map((v) => v.index));
+  const pts = data.points.filter((p) => visibleIdx.has(p.model));
+  const maxV = pts.reduce((m, p) => (p.y > m ? p.y : m), 0.0001);
+  /** 纵轴取整到"好看"的刻度上界：1/2/5 × 10^k */
+  const niceMax = (() => {
+    const raw = maxV * 1.08;
+    const pow = 10 ** Math.floor(Math.log10(raw));
+    const f = raw / pow;
+    const step = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10;
+    return step * pow;
+  })();
+
+  const px = (p: { x: number }) => padL + p.x * plotW;
+  const py = (y: number) => padT + plotH * (1 - y / niceMax);
+
+  const yTicks = [0, 1 / 3, 2 / 3, 1].map((f) => ({
+    value: niceMax * f,
+    y: padT + plotH * (1 - f),
+  }));
+
+  const xTicks = (() => {
+    if (data.singleDay) {
+      return [0, 0.25, 0.5, 0.75, 1].map((pos) => ({
+        x: padL + pos * plotW,
+        label: ['00', '06', '12', '18', '24'][Math.round(pos * 4)],
+      }));
+    }
+    const n = data.bins.length;
+    if (n === 0) return [] as Array<{ x: number; label: string }>;
+    if (n === 1) return [{ x: padL + 0.5 * plotW, label: data.bins[0].label }];
+    if (n <= 7) {
+      return data.bins.map((b, i) => ({ x: padL + ((i + 0.5) / n) * plotW, label: b.label }));
+    }
+    const idx = [0, Math.floor((n - 1) / 2), n - 1];
+    return idx.map((i) => ({ x: padL + ((i + 0.5) / n) * plotW, label: data.bins[i].label }));
+  })();
+
+  // 命中：取离指针最近的可见点（限 12px 内）
+  const { hover, setHover, pick } = useChartHover(
+    svgRef,
+    { W, H, padL, padR },
+    (x, y) => {
+      let best = -1;
+      let bestD = 14;
+      pts.forEach((p, i) => {
+        const dx = px(p) - x;
+        const dy = py(p.y) - y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      return best >= 0 ? best : null;
+    },
+    [data, visible, chartW],
+  );
+
+  const hoverPt = hover !== null && pts[hover] ? pts[hover] : null;
+  const hoverModel = hoverPt ? data.models[hoverPt.model] : null;
+  const tipW = 138;
+  const tipH = 34;
+  const tipX = hoverPt
+    ? Math.min(Math.max(px(hoverPt) - tipW / 2, 2), W - tipW - 2)
+    : 0;
+  const tipY = hoverPt
+    ? py(hoverPt.y) - tipH - 8 < 2
+      ? py(hoverPt.y) + 10
+      : py(hoverPt.y) - tipH - 8
+    : 0;
+
+  return (
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="trend-svg" style={{ height: H }} role="img" aria-label="模型散点图">
+      {yTicks.map((t) => {
+        const gy = Math.round(t.y) + 0.5;
+        return (
+          <g key={t.value}>
+            <line x1={padL} x2={W - padR} y1={gy} y2={gy} className="trend-grid" />
+            <text x={padL - 6} y={gy + 3} className="trend-axis" textAnchor="end">
+              {axisNum(t.value)}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* 多日：日期分界线（浅色竖虚线） */}
+      {!data.singleDay &&
+        data.bins.length > 1 &&
+        data.bins.slice(1).map((b, i) => {
+          const gx = Math.round(padL + ((i + 1) / data.bins.length) * plotW) + 0.5;
+          return (
+            <line
+              key={b.full}
+              x1={gx}
+              x2={gx}
+              y1={padT}
+              y2={baseY}
+              className="trend-grid"
+              opacity={0.6}
+            />
+          );
+        })}
+
+      <line
+        x1={padL}
+        x2={W - padR}
+        y1={Math.round(baseY) + 0.5}
+        y2={Math.round(baseY) + 0.5}
+        className="trend-grid"
+      />
+
+      {/* 散点：先画非悬停点，悬停点最后画并加描边，保证在最上层 */}
+      {pts.map((p, i) => {
+        if (i === hover) return null;
+        const m = data.models[p.model];
+        return (
+          <circle
+            key={p.time + i}
+            cx={px(p)}
+            cy={py(p.y)}
+            r={2.6}
+            fill={m.color}
+            fillOpacity={0.82}
+          />
+        );
+      })}
+      {hoverPt && hoverModel && (
+        <circle
+          cx={px(hoverPt)}
+          cy={py(hoverPt.y)}
+          r={4}
+          fill={hoverModel.color}
+          stroke="var(--surface)"
+          strokeWidth={1.5}
+        />
+      )}
+
+      {xTicks.map((t) => (
+        <text key={t.label} x={Math.round(t.x)} y={H - 5} className="trend-axis" textAnchor="middle">
+          {t.label}
+        </text>
+      ))}
+
+      {hoverPt && hoverModel && (
+        <g className="trend-hover" pointerEvents="none">
+          <rect x={tipX} y={tipY} width={tipW} height={tipH} rx={6} className="trend-tip" />
+          <text x={tipX + 8} y={tipY + 12} className="trend-tip-time">
+            {clip(hoverModel.name, 15)} · {hoverPt.label}
+          </text>
+          <text x={tipX + 8} y={tipY + 26} className="trend-tip-value">
+            {fmt(hoverPt.y)} 分
+          </text>
+        </g>
+      )}
+
+      <rect
+        x={0}
+        y={0}
+        width={W}
+        height={H}
+        fill="transparent"
+        onMouseMove={(e) => setHover(pick(e.clientX, e.clientY))}
+        onMouseLeave={() => setHover(null)}
+      />
+    </svg>
+  );
+}
+
+/**
  * 模型统计图表：同一份区间数据切换多种表现方式
- * 趋势（堆叠面积）/ 柱状（按小时或按天堆叠）/ 占比（环形）/ 排行（横向条）/ 时段（模型×小时热力）
+ * 趋势（堆叠面积）/ 柱状（按小时或按天堆叠）/ 占比（环形）/ 排行（横向条）/ 时段（模型×小时热力）/ 散点（单次请求）
  */
 export default function ModelCharts({
   rows,
@@ -887,8 +1081,10 @@ export default function ModelCharts({
           <DonutView data={data} visible={visible} />
         ) : view === 'rank' ? (
           <RankView data={data} visible={visible} />
-        ) : (
+        ) : view === 'heat' ? (
           <HourHeat data={data} visible={visible} chartW={chartW} />
+        ) : (
+          <ScatterView data={data} visible={visible} chartW={chartW} />
         )}
       </div>
 

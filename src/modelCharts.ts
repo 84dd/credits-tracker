@@ -42,6 +42,20 @@ export interface ModelAgg {
   hourCounts: number[];
 }
 
+/** 散点图上的一个请求 */
+export interface ScatterPoint {
+  /** 模型下标（同 models） */
+  model: number;
+  /** 横坐标 0~1（单日=当天时刻占比；多日=日期槽内按当天时刻分布） */
+  x: number;
+  /** 纵坐标：单次积分 */
+  y: number;
+  /** 悬停标题（单日 HH:MM / 多日 MM-DD） */
+  label: string;
+  /** 完整请求时间 */
+  time: string;
+}
+
 export interface ChartData {
   singleDay: string | null;
   /** 规范顺序的模型（前 10 个 + 可选「其他」），所有图表共用，切换图表不跳色 */
@@ -56,6 +70,8 @@ export interface ChartData {
   trendValues: number[][];
   /** 按模型聚合（顺序同 models） */
   aggs: ModelAgg[];
+  /** 散点：窗口内每条请求 */
+  points: ScatterPoint[];
   totalCredit: number;
   totalCount: number;
 }
@@ -69,6 +85,7 @@ function emptyData(singleDay: string | null): ChartData {
     trendXs: [],
     trendValues: [],
     aggs: [],
+    points: [],
     totalCredit: 0,
     totalCount: 0,
   };
@@ -133,16 +150,25 @@ export function buildChartData(
     const trendValues: number[][] = models.map(() => new Array(trendXs.length).fill(0));
 
     let totalCredit = 0;
+    const points: ScatterPoint[] = [];
     list.forEach((r, k) => {
       const mi = idxOf.get(canonical(r.model));
       if (mi === undefined) return;
       const h = Math.min(23, Math.max(0, Number(r.requestTime.slice(11, 13)) || 0));
+      const m = Math.min(59, Math.max(0, Number(r.requestTime.slice(14, 16)) || 0));
       const a = aggs[mi];
       a.credit += r.credit;
       a.count += 1;
       a.hours[h] += r.credit;
       a.hourCounts[h] += 1;
       binValues[mi][h] += r.credit;
+      points.push({
+        model: mi,
+        x: (h * 60 + m) / 1440,
+        y: r.credit,
+        label: r.requestTime.slice(11, 16),
+        time: r.requestTime,
+      });
       // 这笔请求之后的所有趋势点都加上它（下标 0 是 00:00，请求从下标 k+1 开始）
       for (let i = k + 1; i < trendXs.length; i++) trendValues[mi][i] += r.credit;
       totalCredit += r.credit;
@@ -158,6 +184,7 @@ export function buildChartData(
       trendXs,
       trendValues,
       aggs,
+      points,
       totalCredit,
       totalCount: list.length,
     };
@@ -197,6 +224,7 @@ export function buildChartData(
   const binValues: number[][] = models.map(() => new Array(days.length).fill(0));
 
   let totalCredit = 0;
+  const points: ScatterPoint[] = [];
   for (const r of inWindow) {
     const mi = idxOf.get(canonical(r.model));
     if (mi === undefined) continue;
@@ -206,8 +234,18 @@ export function buildChartData(
     const h = Math.min(23, Math.max(0, Number(r.requestTime.slice(11, 13)) || 0));
     a.hours[h] += r.credit;
     a.hourCounts[h] += 1;
-    const di = dayIdx.get(r.requestTime.slice(0, 10));
+    const d = r.requestTime.slice(0, 10);
+    const di = dayIdx.get(d);
     if (di !== undefined) binValues[mi][di] += r.credit;
+    const mm = Math.min(59, Math.max(0, Number(r.requestTime.slice(14, 16)) || 0));
+    points.push({
+      model: mi,
+      // 多日时横坐标 = 所在日期槽 + 当天时刻占比（保留真实时刻位置，避免点堆在槽中心）
+      x: di !== undefined ? (di + (h * 60 + mm) / 1440) / days.length : 0.5,
+      y: r.credit,
+      label: `${d.slice(5)} ${r.requestTime.slice(11, 16)}`,
+      time: r.requestTime,
+    });
     totalCredit += r.credit;
   }
   for (const a of aggs) a.avg = a.count ? a.credit / a.count : 0;
@@ -227,6 +265,7 @@ export function buildChartData(
     trendXs,
     trendValues,
     aggs,
+    points,
     totalCredit,
     totalCount: inWindow.length,
   };
