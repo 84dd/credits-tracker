@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { buildChartData, MAX_SERIES, OTHER_COLOR } from '../src/modelCharts';
+import type { UsageRow } from '../src/state';
+
+function row(date: string, time: string, model: string, credit: number): UsageRow {
+  return {
+    credit,
+    model,
+    client: 'cli',
+    agentPurpose: '',
+    appType: 'code',
+    requestTime: `${date} ${time}:00`,
+  };
+}
+
+describe('buildChartData 单日', () => {
+  const rows = [
+    row('2026-12-17', '09:15', 'a', 2),
+    row('2026-12-17', '10:30', 'b', 3),
+    row('2026-12-17', '10:45', 'a', 1),
+    row('2026-12-16', '08:00', 'c', 100),
+  ];
+
+  it('分桶为 24 小时，只统计当天', () => {
+    const d = buildChartData(rows, '2026-12-17', []);
+    expect(d.bins.length).toBe(24);
+    expect(d.bins[9].label).toBe('09');
+    expect(d.bins[9].full).toBe('09:00–10:00');
+    // a 与 b 同为 3 分，平局按名字序
+    expect(d.models.map((m) => m.name)).toEqual(['a', 'b']);
+  });
+
+  it('趋势点 = 00:00 + 每次请求时刻 + 24:00，累计值不下降', () => {
+    const d = buildChartData(rows, '2026-12-17', []);
+    expect(d.trendXs.length).toBe(5);
+    expect(d.trendXs[0].full).toBe('00:00');
+    expect(d.trendXs[4].full).toBe('24:00');
+    const ai = d.models.findIndex((m) => m.name === 'a');
+    const bi = d.models.findIndex((m) => m.name === 'b');
+    expect(d.trendValues[ai][4]).toBe(3);
+    expect(d.trendValues[bi][4]).toBe(3);
+    expect(d.trendValues[ai][0]).toBe(0);
+    for (let i = 1; i < d.trendValues[ai].length; i++) {
+      expect(d.trendValues[ai][i]).toBeGreaterThanOrEqual(d.trendValues[ai][i - 1]);
+    }
+  });
+
+  it('分桶值、聚合值、占比一致', () => {
+    const d = buildChartData(rows, '2026-12-17', []);
+    const ai = d.models.findIndex((m) => m.name === 'a');
+    expect(d.binValues[ai][9]).toBe(2);
+    expect(d.binValues[ai][10]).toBe(1);
+    expect(d.aggs[ai].credit).toBe(3);
+    expect(d.aggs[ai].count).toBe(2);
+    expect(d.aggs[ai].avg).toBe(1.5);
+    expect(d.aggs[ai].share).toBeCloseTo(0.5);
+    expect(d.aggs[ai].hours[9]).toBe(2);
+    expect(d.aggs[ai].hourCounts[10]).toBe(1);
+    expect(d.totalCredit).toBe(6);
+    expect(d.totalCount).toBe(3);
+  });
+
+  it('超过 10 个模型时其余合并为「其他」', () => {
+    const many: UsageRow[] = [];
+    for (let i = 0; i < 12; i++) many.push(row('2026-12-17', `${String(i + 1).padStart(2, '0')}:00`, `m${i}`, i + 1));
+    const d = buildChartData(many, '2026-12-17', []);
+    expect(d.models.length).toBe(MAX_SERIES + 1);
+    const otherIdx = d.models.length - 1;
+    expect(d.models[otherIdx].name).toBe('其他');
+    expect(d.models[otherIdx].color).toBe(OTHER_COLOR);
+    // m0=1、m1=2 被折叠
+    expect(d.aggs[otherIdx].credit).toBe(3);
+    expect(d.aggs[otherIdx].count).toBe(2);
+    expect(d.binValues[otherIdx][1]).toBe(1);
+    expect(d.binValues[otherIdx][2]).toBe(2);
+  });
+
+  it('当天无记录返回空', () => {
+    const d = buildChartData(rows, '2026-12-01', []);
+    expect(d.models).toEqual([]);
+    expect(d.trendXs).toEqual([]);
+  });
+});
+
+describe('buildChartData 多日', () => {
+  const rows = [
+    row('2026-12-15', '09:00', 'a', 5),
+    row('2026-12-17', '10:00', 'a', 2),
+    row('2026-12-17', '11:00', 'b', 4),
+    row('2026-12-10', '09:00', 'z', 99),
+  ];
+  const days = ['2026-12-15', '2026-12-16', '2026-12-17'];
+
+  it('分桶为各天并补零，趋势值等于每日值', () => {
+    const d = buildChartData(rows, null, days);
+    expect(d.bins.map((b) => b.label)).toEqual(['12-15', '12-16', '12-17']);
+    expect(d.bins.map((b) => b.full)).toEqual(days);
+    const ai = d.models.findIndex((m) => m.name === 'a');
+    expect(d.binValues[ai]).toEqual([5, 0, 2]);
+    expect(d.trendValues[ai]).toEqual([5, 0, 2]);
+    expect(d.trendXs.map((x) => x.full)).toEqual(days);
+    expect(d.trendXs[0].pos).toBe(0);
+    expect(d.trendXs[2].pos).toBe(1);
+  });
+
+  it('窗口外数据不计入；聚合按小时统计', () => {
+    const d = buildChartData(rows, null, days);
+    expect(d.totalCredit).toBe(11);
+    expect(d.totalCount).toBe(3);
+    expect(d.models.map((m) => m.name)).toEqual(['a', 'b']);
+    const ai = d.models.findIndex((m) => m.name === 'a');
+    expect(d.aggs[ai].credit).toBe(7);
+    expect(d.aggs[ai].count).toBe(2);
+    expect(d.aggs[ai].hours[9]).toBe(5);
+    expect(d.aggs[ai].hours[10]).toBe(2);
+  });
+
+  it('单日窗口只有一个点时 pos=0.5', () => {
+    const d = buildChartData(rows, null, ['2026-12-15']);
+    expect(d.trendXs.length).toBe(1);
+    expect(d.trendXs[0].pos).toBe(0.5);
+  });
+
+  it('窗口内无记录返回空', () => {
+    const d = buildChartData(rows, null, ['2026-12-01']);
+    expect(d.models).toEqual([]);
+    expect(d.bins).toEqual([]);
+  });
+});

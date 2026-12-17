@@ -6,7 +6,7 @@ import { weekdayCn, weekdayOf } from './core/date';
 import CalendarBoard from './components/CalendarBoard';
 import ActivityHeatmap from './components/ActivityHeatmap';
 import UsageStats from './components/UsageStats';
-import ModelTrend from './components/ModelTrend';
+import ModelCharts from './components/ModelCharts';
 import type { CycleConfig } from './core/types';
 import {
   accountName,
@@ -1136,7 +1136,7 @@ export default function App() {
         )}
 
         {usageRows && usageRows.length > 0 && (
-          <ModelTrend
+          <ModelCharts
             rows={usageRows}
             focusDate={focusDate}
             onFocusChange={setFocusDate}
