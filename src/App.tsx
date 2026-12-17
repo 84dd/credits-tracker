@@ -283,23 +283,31 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   /** 热力图选中的日期：选中后用量统计展示该日 */
   const [focusDate, setFocusDate] = useState<string | null>(null);
-  /** 模型构成里点选的模型：用量统计只看该模型 */
+  /** 模型构成里点选的模型：展开该模型的两个范围统计 + 明细 */
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const usageRef = useRef<HTMLDivElement>(null);
   /** 周期内的请求明细（趋势、明细表、模型构成都从这里派生） */
   const [usageRows, setUsageRows] = useState<UsageRow[] | null>(null);
-  /** 模型构成的数据范围：跟随日历/热力图选中的日期 */
-  const modelRows = useMemo(
-    () =>
-      focusDate
-        ? (usageRows ?? []).filter((r) => r.requestTime.slice(0, 10) === focusDate)
-        : (usageRows ?? []),
-    [usageRows, focusDate],
+  /** 全部范围的模型统计（默认视图，不随选中日期变化） */
+  const allUsage = useMemo<UsageGroup[] | null>(
+    () => (usageRows && usageRows.length ? groupUsage(usageRows, 'model') : null),
+    [usageRows],
   );
-  const usage = useMemo<UsageGroup[] | null>(
-    () => (modelRows.length ? groupUsage(modelRows, 'model') : null),
-    [modelRows],
-  );
+  /** 当前选中日期范围的模型统计（未选日期时为 null） */
+  const dayUsage = useMemo<UsageGroup[] | null>(() => {
+    if (!focusDate || !usageRows) return null;
+    const rows = usageRows.filter((r) => r.requestTime.slice(0, 10) === focusDate);
+    return rows.length ? groupUsage(rows, 'model') : null;
+  }, [usageRows, focusDate]);
+  /** 卡片列表数据：默认展示全部模型；选中日期后切换为该日模型 */
+  const usage = focusDate ? dayUsage : allUsage;
+  /** 点选模型在两个范围的明细（全部 / 当前选中日） */
+  const modelDetail = useMemo(() => {
+    if (!selectedModel || !usageRows) return null;
+    const all = usageRows.filter((r) => r.model === selectedModel);
+    const day = focusDate ? all.filter((r) => r.requestTime.slice(0, 10) === focusDate) : null;
+    return { all, day };
+  }, [selectedModel, focusDate, usageRows]);
   // 窗口高度跟着内容走：只在数据首次就绪时校准一次，之后不再干扰用户手动调整
   useAutoHeight(`${state ? 'ready' : 'empty'}-${enterpriseOk ? 'on' : 'off'}-${usageRows?.length ?? 0}`);
   const [dataPath, setDataPath] = useState('');
@@ -1091,48 +1099,22 @@ export default function App() {
           onExport={() => void doExport()}
         />
 
-        <div ref={usageRef}>
-          {usageRows && usageRows.length > 0 && (
-            <UsageStats
-              rows={usageRows}
-              focusDate={focusDate}
-              onFocusChange={setFocusDate}
-              cycleStart={account.config.periodStart}
-              cycleEnd={account.config.periodEnd}
-              modelFilter={selectedModel}
-              onModelChange={setSelectedModel}
-            />
-          )}
-        </div>
-
-        {account.history && Object.keys(account.history).length > 0 && (
-          <ActivityHeatmap
-            history={account.history}
-            selected={focusDate}
-            onSelect={(d) => {
-              setFocusDate(d);
-              requestAnimationFrame(() =>
-                usageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-              );
-            }}
-          />
-        )}
-
-
-
         {usage && usage.length > 0 && (
           <section className="card">
             <div className="card-head">
               <div className="card-title-group">
                 <span className="card-title">模型构成</span>
-                <span className="card-note">{focusDate ?? '全部'}</span>
-                {selectedModel && (
+                <span className="card-note">{focusDate ? `${focusDate}（已选日期）` : '全部'}</span>
+                {focusDate && (
                   <button
-                    className="chip active"
-                    title="清除模型筛选"
-                    onClick={() => setSelectedModel(null)}
+                    className="chip"
+                    title="取消日期选择，回到全部模型"
+                    onClick={() => {
+                      setFocusDate(null);
+                      setSelectedModel(null);
+                    }}
                   >
-                    {selectedModel} ✕
+                    显示全部 ✕
                   </button>
                 )}
               </div>
@@ -1147,19 +1129,27 @@ export default function App() {
                 const share = (g.credit / total) * 100;
                 const avg = g.credit / g.count;
                 const recent = g.last.slice(5, 16);
-                const select = () => {
-                  const next = selectedModel === g.name ? null : g.name;
-                  setSelectedModel(next);
-                  // 只在选中时滚动到用量统计，取消选择不打断
-                  if (next) {
-                    requestAnimationFrame(() =>
-                      usageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-                    );
+                const isOpen = selectedModel === g.name;
+                const allGroup = allUsage?.find((x) => x.name === g.name) ?? null;
+                const dayGroup = focusDate ? dayUsage?.find((x) => x.name === g.name) ?? null : null;
+                const select = () => setSelectedModel(isOpen ? null : g.name);
+                const dailyRows = (() => {
+                  if (!isOpen || !modelDetail) return [];
+                  const map = new Map<string, { count: number; credit: number }>();
+                  for (const r of modelDetail.all) {
+                    const d = r.requestTime.slice(0, 10);
+                    const e = map.get(d) ?? { count: 0, credit: 0 };
+                    e.count += 1;
+                    e.credit += r.credit;
+                    map.set(d, e);
                   }
-                };
+                  return [...map.entries()]
+                    .map(([date, v]) => ({ date, ...v }))
+                    .sort((a, b) => b.date.localeCompare(a.date));
+                })();
                 return (
                   <div
-                    className={`model-row${selectedModel === g.name ? ' selected' : ''}`}
+                    className={`model-row${isOpen ? ' selected' : ''}`}
                     key={g.name}
                     onClick={select}
                     role="button"
@@ -1170,7 +1160,7 @@ export default function App() {
                         select();
                       }
                     }}
-                    title="点击查看该模型在当前范围的明细"
+                    title="点击查看该模型在全部 / 当前日期的统计与明细"
                   >
                     <div className="model-row-top">
                       <span className="model-name" title={g.name}>
@@ -1186,11 +1176,108 @@ export default function App() {
                     <div className="model-sub">
                       平均 {fmt(avg)} 分/次{recent ? ` · 最近 ${recent}` : ''}
                     </div>
+
+                    {isOpen && modelDetail && (
+                      <div className="model-detail" onClick={(e) => e.stopPropagation()}>
+                        <div className="model-detail-scopes">
+                          {allGroup && (
+                            <div className="scope">
+                              <span className="scope-label">全部</span>
+                              <span className="scope-num">
+                                <b>{fmt(allGroup.credit)}</b> 分 · {allGroup.count} 次
+                              </span>
+                              <span className="scope-sub">
+                                平均 {fmt(allGroup.credit / allGroup.count)} 分/次 · 最近{' '}
+                                {allGroup.last.slice(5, 16)}
+                              </span>
+                            </div>
+                          )}
+                          {focusDate && (
+                            <div className="scope">
+                              <span className="scope-label">{focusDate}</span>
+                              <span className="scope-num">
+                                {dayGroup ? (
+                                  <>
+                                    <b>{fmt(dayGroup.credit)}</b> 分 · {dayGroup.count} 次
+                                  </>
+                                ) : (
+                                  '该日无此模型请求'
+                                )}
+                              </span>
+                              {dayGroup && (
+                                <span className="scope-sub">
+                                  平均 {fmt(dayGroup.credit / dayGroup.count)} 分/次
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="model-detail-head">
+                          <span>按日明细（全部）</span>
+                          <span className="muted">{dailyRows.length} 天</span>
+                        </div>
+                        <div className="model-detail-list">
+                          {dailyRows.map((d) => (
+                            <div className="detail-row" key={d.date}>
+                              <span className="detail-time">{d.date.slice(5)}</span>
+                              <span className="detail-model">{d.count} 次</span>
+                              <b className="detail-credit">{fmt(d.credit)}</b>
+                            </div>
+                          ))}
+                        </div>
+
+                        {focusDate && modelDetail.day && modelDetail.day.length > 0 && (
+                          <>
+                            <div className="model-detail-head">
+                              <span>按次明细（{focusDate}）</span>
+                              <span className="muted">{modelDetail.day.length} 次</span>
+                            </div>
+                            <div className="model-detail-list">
+                              {[...modelDetail.day]
+                                .sort((a, b) => b.requestTime.localeCompare(a.requestTime))
+                                .map((r, i) => (
+                                  <div className="detail-row" key={`${r.requestTime}-${i}`}>
+                                    <span className="detail-time">{r.requestTime.slice(11, 16)}</span>
+                                    <span className="detail-model">{r.model}</span>
+                                    <b className="detail-credit">{fmt(r.credit)}</b>
+                                  </div>
+                                ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           </section>
+        )}
+
+        <div ref={usageRef}>
+          {usageRows && usageRows.length > 0 && (
+            <UsageStats
+              rows={usageRows}
+              focusDate={focusDate}
+              onFocusChange={setFocusDate}
+              cycleStart={account.config.periodStart}
+              cycleEnd={account.config.periodEnd}
+            />
+          )}
+        </div>
+
+        {account.history && Object.keys(account.history).length > 0 && (
+          <ActivityHeatmap
+            history={account.history}
+            selected={focusDate}
+            onSelect={(d) => {
+              setFocusDate(d);
+              requestAnimationFrame(() =>
+                usageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+              );
+            }}
+          />
         )}
 
         <div className="footnote">

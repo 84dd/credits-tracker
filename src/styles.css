@@ -1596,3 +1596,66 @@ tr.today td {
   background: rgba(29, 158, 117, 0.09);
   box-shadow: inset 0 0 0 1px rgba(29, 158, 117, 0.4);
 }
+
+/* 模型构成展开明细：全部 / 当前日期两个范围的统计 + 按日/按次明细 */
+.model-detail {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.02);
+  cursor: default;
+}
+
+.model-detail-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.model-detail .scope {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 180px;
+  min-width: 160px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.model-detail .scope-label {
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.model-detail .scope-num {
+  font-size: 12px;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-detail .scope-num b {
+  font-size: 14px;
+}
+
+.model-detail .scope-sub {
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.model-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11px;
+  color: var(--text-2);
+  margin: 8px 0 2px;
+}
+
+.model-detail-list {
+  max-height: 180px;
+  overflow-y: auto;
+}
