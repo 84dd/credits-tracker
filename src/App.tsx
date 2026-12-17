@@ -268,6 +268,8 @@ export default function App() {
   /** 企业额度直读是否已打通（打通后就不再提示"登录已过期"这类通道问题） */
   const [enterpriseOk, setEnterpriseOk] = useState(false);
   const [asOf, setAsOf] = useState(todayISO());
+  /** 时钟 tick：每分钟刷新一次，驱动“应消耗”的当天实时折算 */
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [showSettings, setShowSettings] = useState(false);
   /** 姓名/公司默认打码，点眼睛才显示；每次启动都回到打码状态 */
   const [reveal, setReveal] = useState(false);
@@ -593,8 +595,8 @@ export default function App() {
   );
 
   const stats = useMemo(
-    () => (account ? calcAsOf(account.config, asOf, remaining) : null),
-    [account, asOf, remaining],
+    () => (account ? calcAsOf(account.config, asOf, remaining, new Date(nowTick)) : null),
+    [account, asOf, remaining, nowTick],
   );
 
   const lines = useMemo(() => (account ? buildDailyLines(account.config) : []), [account]);
@@ -716,9 +718,10 @@ export default function App() {
     };
   }, [remote, syncEnterprise]);
 
-  /* ── 跨天跟随：过了零点自动把计算日期切到今天，并静默重拉数据 ── */
+  /* ── 跨天跟随：过了零点自动把计算日期切到今天，并静默重拉数据；同时驱动实时折算 ── */
   useEffect(() => {
     const timer = window.setInterval(() => {
+      setNowTick(Date.now());
       const t = todayISO();
       // 只向前切换：手动选过未来日期时不会被拉回
       if (t > asOf) {
@@ -1004,7 +1007,9 @@ export default function App() {
               <span className="metric-inline">，占总额度的 {pct(stats.shouldConsumed)}%</span>
             </div>
             <div className="metric-sub">
-              {fmt(stats.perWorkday)} × {stats.elapsedWorkdays} 天
+              {stats.dayFraction < 1
+                ? `${fmt(stats.perWorkday)} × ${stats.completedWorkdays} 天 + 今日已过 ${Math.round(stats.dayFraction * 100)}%`
+                : `${fmt(stats.perWorkday)} × ${stats.elapsedWorkdays} 天`}
             </div>
           </div>
           <div className="metric">

@@ -217,3 +217,53 @@ describe('classify', () => {
     expect(classify(-0.01)).toBe('ahead');
   });
 });
+
+describe('calcAsOf：今天的实时工时折算', () => {
+  // cur2026：11-19 起 22 个工作日，基准 454.5454…/天；12-17 是第 21 个工作日
+  const at = (h: number, m = 0) => calcAsOf(cur2026, '2026-12-17', 441.09, new Date(2026, 11, 17, h, m));
+  const per = 10000 / 22;
+
+  it('上午 10:00：今天只计入已过工时 1/7.5', () => {
+    const s = at(10);
+    expect(s.completedWorkdays).toBe(20);
+    expect(s.dayFraction).toBeCloseTo(1 / 7.5, 6);
+    expect(s.shouldConsumed).toBeCloseTo(per * (20 + 1 / 7.5), 2);
+  });
+
+  it('9 点前记 0：应消耗只含已完结工作日', () => {
+    const s = at(8, 30);
+    expect(s.dayFraction).toBe(0);
+    expect(s.shouldConsumed).toBeCloseTo(per * 20, 2);
+  });
+
+  it('超过 9:00 + dailyHours（16:30）记满，与整天口径一致', () => {
+    const s = at(17);
+    expect(s.dayFraction).toBe(1);
+    expect(s.shouldConsumed).toBeCloseTo(per * 21, 2);
+  });
+
+  it('同工时的“超前/落后”随之实时变化', () => {
+    // 实际消耗恒为 10000 - 441.09 = 9558.91
+    expect(at(8, 30).behindCredits).toBeCloseTo(per * 20 - 9558.91, 2);
+    expect(at(17).behindCredits).toBeCloseTo(per * 21 - 9558.91, 2);
+  });
+
+  it('历史日期不受折算影响：12-16 按整天算', () => {
+    const s = calcAsOf(cur2026, '2026-12-16', 441.09, new Date(2026, 11, 17, 10, 0));
+    expect(s.elapsedWorkdays).toBe(20);
+    expect(s.completedWorkdays).toBe(20);
+    expect(s.dayFraction).toBe(1);
+    expect(s.shouldConsumed).toBeCloseTo(per * 20, 2);
+  });
+
+  it('今天是非工作日（周六）：不折算也不计入', () => {
+    const s = calcAsOf(cur2026, '2026-12-12', 441.09, new Date(2026, 11, 12, 10, 0));
+    expect(s.elapsedWorkdays).toBe(17);
+    expect(s.shouldConsumed).toBeCloseTo(per * 17, 2);
+  });
+
+  it('不传 now 保持原口径（整天），兼容旧调用', () => {
+    const s = calcAsOf(cur2026, '2026-12-17', 441.09);
+    expect(s.shouldConsumed).toBeCloseTo(per * 21, 2);
+  });
+});

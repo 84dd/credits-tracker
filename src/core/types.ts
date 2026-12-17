@@ -40,6 +40,10 @@ export interface AsOfStats extends CycleTotals {
   effectiveDate: ISODate;
   elapsedWorkdays: number;
   remainingWorkdays: number;
+  /** 已完结工作日（不含今天）——实时折算口径下“应消耗”的主体部分 */
+  completedWorkdays: number;
+  /** 今天的工时折算比例（0–1）。仅当调用方传入 now 且计算日为今天的工作日时 < 1；否则恒为 1 */
+  dayFraction: number;
   shouldConsumed: number;
   targetRemaining: number;
   actualConsumed: number;
