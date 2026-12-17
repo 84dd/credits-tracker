@@ -6,11 +6,14 @@ const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
 
 const compact = (n: number) => Math.round(n).toLocaleString('zh-CN');
 
+const GREEN = '#1d9e75';
+const RED = '#a32d2d';
+const PURPLE = '#8b5cf6';
+
 interface Props {
   lines: DayLine[];
   anchors: Anchor[];
   total: number;
-  perWorkday: number;
   /** 追平节奏下的每日目标 = 基准 + 追平 */
   dailyTarget: number;
   asOf: ISODate;
@@ -21,24 +24,49 @@ interface Props {
   onExport: () => void;
 }
 
-/** 当日消耗配色：绿=达追平线，黄=超基准未追平，红=未达基准，灰=零消耗，紫=休息日消耗 */
-const usedClass = (used: number, isWorkday: boolean, per: number, target: number) => {
-  if (used <= 0) return 'none';
-  if (!isWorkday) return 'rest';
-  if (used >= target - 0.005) return 'ok';
-  if (used >= per - 0.005) return 'mid';
-  return 'low';
-};
+/** 发散色阶：以每日目标为原点，越红越落后、越绿越超前，浅色 = 接近目标 */
+function cellColors(
+  used: number,
+  ratio: number,
+  isWorkday: boolean,
+): { bg: string; fg: string; sub: string; dark: boolean } {
+  if (!isWorkday) {
+    return used > 0
+      ? { bg: 'rgba(139, 92, 246, 0.14)', fg: PURPLE, sub: PURPLE, dark: false }
+      : { bg: 'rgba(0, 0, 0, 0.018)', fg: 'var(--text-3)', sub: 'var(--text-3)', dark: false };
+  }
+  if (used <= 0) {
+    // 零消耗单独用中性灰：不是「落后最深」，而是「这天没有记录」
+    return { bg: 'rgba(0, 0, 0, 0.03)', fg: 'var(--text-3)', sub: 'var(--text-3)', dark: false };
+  }
+  if (ratio >= 1) {
+    // 达标：1 倍时浅绿，2 倍及以上最深
+    const a = 0.16 + 0.44 * Math.min(1, ratio - 1);
+    const dark = a >= 0.42;
+    return {
+      bg: `rgba(29, 158, 117, ${a.toFixed(2)})`,
+      fg: dark ? '#ffffff' : '#166b50',
+      sub: dark ? 'rgba(255, 255, 255, 0.82)' : 'rgba(22, 107, 80, 0.85)',
+      dark,
+    };
+  }
+  // 未达：越接近 0 越红，接近目标时很浅
+  const deficit = 1 - ratio;
+  const a = 0.06 + 0.38 * deficit;
+  const dark = a >= 0.36;
+  return {
+    bg: `rgba(163, 45, 45, ${a.toFixed(2)})`,
+    fg: dark ? '#ffffff' : '#8f2a2a',
+    sub: dark ? 'rgba(255, 255, 255, 0.8)' : 'rgba(143, 42, 42, 0.8)',
+    dark,
+  };
+}
 
-/** 进度条统一量程：追平线的 1.25 倍（超过即满格，竖线固定在 80% 处） */
-const BAR_SCALE = 1.25;
-
-/** 两个月并排的日历：每格显示日期、当日消耗与达标进度条，余额收进悬停提示 */
+/** 两个月并排的日历：每格用发散色阶表示当天消耗相对每日目标的达成度 */
 export default function CalendarBoard({
   lines,
   anchors,
   total,
-  perWorkday,
   dailyTarget,
   asOf,
   onSelectDate,
@@ -61,10 +89,7 @@ export default function CalendarBoard({
     usedByDate.set(a.date, Math.max(0, prev - a.remaining));
   });
 
-  /** 进度条量程与目标竖线位置（百分比） */
-  const barMax = Math.max(dailyTarget, perWorkday, 0.0001) * BAR_SCALE;
-  const tickPct = Math.min(100, (dailyTarget / barMax) * 100);
-  const fillPct = (v: number) => Math.min(100, (v / barMax) * 100);
+  const target = Math.max(dailyTarget, 0.0001);
 
   /** 区间文案（不含重置日） */
   const periodEnd = lines.length > 1 ? lines[lines.length - 2].date : lines[0].date;
@@ -90,11 +115,14 @@ export default function CalendarBoard({
           const dayCount = new Date(Date.UTC(y, m, 0)).getUTCDate();
           const blanks = Array.from({ length: firstWeekday - 1 }, (_, i) => i);
 
-          const monthDays = lines.filter((l) => l.date.startsWith(month) && l.inPeriod);
-          const workdays = monthDays.filter((l) => l.isWorkday).length;
-          const okDays = monthDays.filter(
-            (l) => l.isWorkday && (usedByDate.get(l.date) ?? 0) >= dailyTarget - 0.005,
-          ).length;
+          /** 截至 asOf 的当月累计：实际消耗 vs 已过工作日目标 */
+          const elapsed = lines.filter(
+            (l) => l.date.startsWith(month) && l.inPeriod && l.isWorkday && l.date <= asOf,
+          );
+          const monthUsed = lines
+            .filter((l) => l.date.startsWith(month) && l.inPeriod && l.date <= asOf)
+            .reduce((n, l) => n + (usedByDate.get(l.date) ?? 0), 0);
+          const monthTarget = elapsed.length * target;
 
           return (
             <div className="cal-month" key={month}>
@@ -103,7 +131,9 @@ export default function CalendarBoard({
                   {y} 年 {m} 月
                 </span>
                 <span className="card-note">
-                  工作日 {workdays} 天 · 达标 {okDays} 天
+                  {monthTarget > 0
+                    ? `累计 ${compact(monthUsed)} / 目标 ${compact(monthTarget)} · 达成 ${Math.round((monthUsed / monthTarget) * 100)}%`
+                    : '尚未开始'}
                 </span>
               </div>
 
@@ -134,7 +164,9 @@ export default function CalendarBoard({
 
                   const future = line.inPeriod && date > asOf;
                   const used = usedByDate.get(date) ?? 0;
-                  const st = usedClass(used, line.isWorkday, perWorkday, dailyTarget);
+                  const ratio = used / target;
+                  const graded = line.inPeriod && !future && !line.isResetDay && anchor !== undefined;
+                  const col = graded ? cellColors(used, ratio, line.isWorkday) : null;
 
                   const classes = [
                     'cal-cell',
@@ -155,6 +187,7 @@ export default function CalendarBoard({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') onSelectDate(date);
                       }}
+                      style={col ? { background: col.bg } : undefined}
                       title={
                         line.isResetDay
                           ? `${date} 重置日为 ${compact(line.targetRemaining)} 分`
@@ -172,8 +205,20 @@ export default function CalendarBoard({
                       }
                     >
                       <div className="cal-top">
-                        <span className={`cal-day${isToday ? ' on' : ''}`}>{day}</span>
-                        {isToday && <span className="cal-today-tag">今天</span>}
+                        <span
+                          className={`cal-day${isToday ? ' on' : ''}`}
+                          style={col?.dark ? { color: 'rgba(255, 255, 255, 0.85)' } : undefined}
+                        >
+                          {day}
+                        </span>
+                        {isToday && (
+                          <span
+                            className="cal-today-tag"
+                            style={col?.dark ? { color: 'rgba(255, 255, 255, 0.9)' } : undefined}
+                          >
+                            今天
+                          </span>
+                        )}
                       </div>
 
                       {line.isResetDay ? (
@@ -181,32 +226,23 @@ export default function CalendarBoard({
                       ) : future ? (
                         <span className="cal-future">待消耗</span>
                       ) : anchor ? (
-                        line.isWorkday || used > 0 ? (
-                          <span className={`cal-used ${st}`}>{used.toFixed(1)}</span>
+                        line.isWorkday ? (
+                          <>
+                            <span className="cal-used" style={{ color: col?.fg }}>
+                              {used.toFixed(1)}
+                            </span>
+                            <span className="cal-pct" style={{ color: col?.sub }}>
+                              {Math.round(ratio * 100)}%
+                            </span>
+                          </>
+                        ) : used > 0 ? (
+                          <span className="cal-used" style={{ color: col?.fg }}>
+                            {used.toFixed(1)}
+                          </span>
                         ) : null
                       ) : (
                         <span className="cal-used none">—</span>
                       )}
-
-                      {line.inPeriod &&
-                        (line.isWorkday ? (
-                          <div className="cal-bar">
-                            {!future && used > 0 && (
-                              <i
-                                className={`cal-bar-fill ${st}`}
-                                style={{ width: `${fillPct(used)}%` }}
-                              />
-                            )}
-                            <b className="cal-bar-tick" style={{ left: `${tickPct}%` }} />
-                          </div>
-                        ) : !future && used > 0 ? (
-                          <div className="cal-bar">
-                            <i
-                              className="cal-bar-fill rest"
-                              style={{ width: `${fillPct(used)}%` }}
-                            />
-                          </div>
-                        ) : null)}
                     </div>
                   );
                 })}
@@ -217,22 +253,37 @@ export default function CalendarBoard({
       </div>
 
       <div className="legend cal-legend">
-        <span>
-          <i className="swatch round" style={{ background: '#1D9E75' }} />≥ 追平线 {dailyTarget.toFixed(2)} 分
+        <span className="cal-scale-wrap">
+          <span>落后</span>
+          <span className="cal-scale">
+            {[0.44, 0.34, 0.24, 0.14, 0.06, 0.16, 0.3, 0.44, 0.6].map((a, i) => (
+              <i
+                key={i}
+                style={{
+                  background:
+                    i < 5
+                      ? `rgba(163, 45, 45, ${a})`
+                      : `rgba(29, 158, 117, ${a})`,
+                }}
+              />
+            ))}
+          </span>
+          <span>超前</span>
         </span>
         <span>
-          <i className="swatch round" style={{ background: '#b7791f' }} />
-          基准 {perWorkday.toFixed(2)} ~ 追平线
+          <i
+            className="swatch round"
+            style={{ background: 'rgba(0, 0, 0, 0.03)', boxShadow: 'inset 0 0 0 1px var(--border)' }}
+          />
+          零消耗
         </span>
         <span>
-          <i className="swatch round" style={{ background: '#a32d2d' }} />
-          未达基准 {perWorkday.toFixed(2)} 分
-        </span>
-        <span>
-          <i className="swatch round" style={{ background: '#8b5cf6' }} />
+          <i className="swatch round" style={{ background: PURPLE }} />
           休息日消耗
         </span>
-        <span className="cal-legend-note">格内：日期 / 当日消耗 · 竖线为追平线 · 悬停看余额</span>
+        <span className="cal-legend-note">
+          色深 = 距每日目标 {dailyTarget.toFixed(2)} 分的距离 · 悬停看余额
+        </span>
       </div>
     </section>
   );

@@ -849,12 +849,12 @@ tr.today td {
 }
 
 .cal-cell {
-  min-height: 56px;
+  min-height: 52px;
   border-radius: 6px;
   padding: 3px 6px 5px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--border);
 }
@@ -918,25 +918,17 @@ tr.today td {
   font-variant-numeric: tabular-nums;
 }
 
-.cal-used.ok {
-  color: #1d9e75;
-}
-
-.cal-used.mid {
-  color: #b7791f;
-}
-
-.cal-used.low {
-  color: #a32d2d;
-}
-
-.cal-used.rest {
-  color: #8b5cf6;
-}
-
 .cal-used.none {
   color: var(--text-3);
   font-weight: 400;
+}
+
+/* 达成率百分比：颜色跟随发散色阶（浅色底用深字，深色底用白字） */
+.cal-pct {
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .cal-future {
@@ -952,48 +944,27 @@ tr.today td {
   font-weight: 500;
 }
 
-/* 达标进度条：量程 = 追平线 × 1.25，竖线标出追平线位置 */
-.cal-bar {
-  position: relative;
-  height: 4px;
-  border-radius: 100px;
-  background: rgba(0, 0, 0, 0.055);
-  margin-top: auto;
-}
-
-.cal-bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: 100px;
-  background: #1d9e75;
-}
-
-.cal-bar-fill.mid {
-  background: #b7791f;
-}
-
-.cal-bar-fill.low {
-  background: #a32d2d;
-}
-
-.cal-bar-fill.rest {
-  background: #8b5cf6;
-  opacity: 0.55;
-}
-
-.cal-bar-tick {
-  position: absolute;
-  top: -2px;
-  width: 1px;
-  height: 8px;
-  background: var(--text-3);
-  opacity: 0.55;
-  border-radius: 1px;
-}
-
 .cal-legend {
   flex-wrap: wrap;
+  align-items: center;
   margin-top: 12px;
+}
+
+.cal-scale-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-scale {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.cal-scale i {
+  width: 14px;
+  height: 9px;
+  border-radius: 2px;
 }
 
 .cal-legend-note {

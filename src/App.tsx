@@ -1101,7 +1101,6 @@ export default function App() {
           lines={lines}
           anchors={account.anchors}
           total={account.config.totalCredits}
-          perWorkday={stats.perWorkday}
           dailyTarget={stats.perWorkday + stats.catchUpPerDay}
           onSelectDate={setFocusDate}
           selectedDate={focusDate}
