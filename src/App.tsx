@@ -287,6 +287,8 @@ export default function App() {
   /** 模型构成里点选的模型：展开该模型的两个范围统计 + 明细 */
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const usageRef = useRef<HTMLDivElement>(null);
+  /** 模型构成区块：点击趋势图图例时滚动到这里 */
+  const modelRef = useRef<HTMLDivElement>(null);
   /** 周期内的请求明细（趋势、明细表、模型构成都从这里派生） */
   const [usageRows, setUsageRows] = useState<UsageRow[] | null>(null);
   /** 全部范围的模型统计（默认视图，不随选中日期变化） */
@@ -1132,10 +1134,21 @@ export default function App() {
             onFocusChange={setFocusDate}
             cycleStart={account.config.periodStart}
             cycleEnd={account.config.periodEnd}
+            selectedModel={selectedModel}
+            onSelectModel={(m) => {
+              setSelectedModel(m);
+              // 点击图例模型 → 滚动到下方模型构成并展开该模型明细
+              if (m) {
+                requestAnimationFrame(() =>
+                  modelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                );
+              }
+            }}
           />
         )}
 
-        {usage && usage.length > 0 && (
+        <div ref={modelRef}>
+          {usage && usage.length > 0 && (
           <section className="card">
             <div className="card-head">
               <div className="card-title-group">
@@ -1290,6 +1303,7 @@ export default function App() {
             </div>
           </section>
         )}
+        </div>
 
         <div className="footnote">
           {stats.flags.map((f) => (

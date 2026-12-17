@@ -1678,7 +1678,23 @@ tr.today td {
   align-items: center;
   gap: 5px;
   min-width: 0;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
   font-variant-numeric: tabular-nums;
+}
+
+.model-legend-item:hover {
+  background: var(--surface-2);
+}
+
+.model-legend-item.active {
+  background: rgba(55, 138, 221, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(55, 138, 221, 0.4);
 }
 
 .model-legend-item i {

@@ -101,6 +101,8 @@ export default function ModelTrend({
   onFocusChange,
   cycleStart,
   cycleEnd,
+  selectedModel,
+  onSelectModel,
 }: {
   rows: UsageRow[];
   /** 日历/热力图选中的某一天；非空时只看这一天 */
@@ -108,6 +110,10 @@ export default function ModelTrend({
   onFocusChange: (d: string | null) => void;
   cycleStart: string;
   cycleEnd: string;
+  /** 当前在模型构成中选中的模型（图例高亮） */
+  selectedModel: string | null;
+  /** 点击图例：联动模型构成选中该模型 */
+  onSelectModel: (m: string | null) => void;
 }) {
   const [range, setRange] = useState<Range>('today');
   const [hover, setHover] = useState<number | null>(null);
@@ -312,9 +318,6 @@ export default function ModelTrend({
     return '全部记录';
   })();
 
-  const totalSum = singleDay
-    ? (totalAt[totalAt.length - 1] ?? 0)
-    : totalAt.reduce((a, b) => a + b, 0);
   const isEmpty = xs.length === 0 || series.length === 0;
 
   // ── 悬停读数 ──
@@ -470,18 +473,20 @@ export default function ModelTrend({
       {!isEmpty && (
         <div className="model-legend">
           {series.map((s) => {
-            const sum = s.values.reduce((a, b) => a + b, 0);
+            const active = selectedModel === s.name;
             return (
-              <span className="model-legend-item" key={s.name}>
+              <button
+                type="button"
+                className={`model-legend-item${active ? ' active' : ''}`}
+                key={s.name}
+                title={s.name}
+                onClick={() => onSelectModel(active ? null : s.name)}
+              >
                 <i style={{ background: s.color }} />
-                <span className="model-legend-name" title={s.name}>
-                  {s.name}
-                </span>
-                <b>{fmt(sum)}</b>
-              </span>
+                <span className="model-legend-name">{s.name}</span>
+              </button>
             );
           })}
-          <span className="model-legend-total">合计 {fmt(totalSum)} 分</span>
         </div>
       )}
     </section>
