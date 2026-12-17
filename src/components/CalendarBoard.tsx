@@ -1,6 +1,8 @@
-import { weekdayOf } from '../core/date';
+import { useEffect, useState } from 'react';
+import { weekdayCn, weekdayOf } from '../core/date';
 import type { DayLine, ISODate } from '../core/types';
 import type { Anchor } from '../state';
+import HoverTip from './HoverTip';
 
 const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -93,6 +95,21 @@ export default function CalendarBoard({
 
   /** 区间文案（不含重置日） */
   const periodEnd = lines.length > 1 ? lines[lines.length - 2].date : lines[0].date;
+
+  /** 当前悬停的格子（日期 + 视口矩形），用于渲染美化提示 */
+  const [hover, setHover] = useState<{ date: string; rect: DOMRect } | null>(null);
+
+  // 页面滚动时关闭提示，避免提示框停留在旧位置
+  useEffect(() => {
+    if (!hover) return;
+    const close = () => setHover(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [hover]);
 
   return (
     <section className="card">
@@ -195,21 +212,10 @@ export default function CalendarBoard({
                         if (e.key === 'Enter' || e.key === ' ') onSelectDate(date);
                       }}
                       style={col ? { background: col.bg } : undefined}
-                      title={
-                        line.isResetDay
-                          ? `${date} 重置日为 ${compact(line.targetRemaining)} 分`
-                          : [`${date}`, `达标上限 ${line.targetRemaining.toFixed(2)} 分`]
-                              .concat(
-                                anchor
-                                  ? [
-                                      `期初 ${startByDate.get(date)?.toFixed(2) ?? '—'} 分`,
-                                      `当日消耗 ${(usedByDate.get(date) ?? 0).toFixed(2)} 分`,
-                                      `期末 ${anchor.remaining.toFixed(2)} 分`,
-                                    ]
-                                  : [],
-                              )
-                              .join(' · ')
+                      onMouseEnter={(e) =>
+                        setHover({ date, rect: e.currentTarget.getBoundingClientRect() })
                       }
+                      onMouseLeave={() => setHover((h) => (h?.date === date ? null : h))}
                     >
                       <div className="cal-top">
                         <span
@@ -258,6 +264,72 @@ export default function CalendarBoard({
           );
         })}
       </div>
+
+      {hover && (() => {
+        const line = byDate.get(hover.date);
+        const anchor = byAnchor.get(hover.date);
+        if (!line) return null;
+        const used = usedByDate.get(hover.date) ?? 0;
+        const ratio = used / target;
+        const isFuture = line.inPeriod && hover.date > asOf;
+        return (
+          <HoverTip anchor={hover.rect}>
+            <div className="ht-head">
+              <span className="ht-date">{hover.date}</span>
+              <span className="ht-week">{weekdayCn(hover.date)}</span>
+              {line.isResetDay ? (
+                <span className="ht-badge reset">重置日</span>
+              ) : isFuture ? (
+                <span className="ht-badge future">待消耗</span>
+              ) : line.isWorkday ? (
+                <span className={`ht-badge ${ratio >= 1 ? 'ok' : 'low'}`}>
+                  {ratio >= 1 ? `超前 ${Math.round((ratio - 1) * 100)}%` : `落后 ${Math.round((1 - ratio) * 100)}%`}
+                </span>
+              ) : (
+                <span className="ht-badge rest">休息日</span>
+              )}
+            </div>
+            {line.isResetDay ? (
+              <div className="ht-row">
+                <span>重置为新周期</span>
+                <b>{compact(line.targetRemaining)} 分</b>
+              </div>
+            ) : isFuture ? (
+              <div className="ht-grid">
+                <span>达标上限</span>
+                <b>{line.targetRemaining.toFixed(2)} 分</b>
+                <span>每日目标</span>
+                <b>{dailyTarget.toFixed(2)} 分</b>
+              </div>
+            ) : (
+              <>
+                <div className="ht-grid">
+                  <span>当日消耗</span>
+                  <b>{anchor ? `${used.toFixed(2)} 分` : '—'}</b>
+                  <span>达标上限</span>
+                  <b>{line.targetRemaining.toFixed(2)} 分</b>
+                  {anchor && (
+                    <>
+                      <span>期初余额</span>
+                      <b>{startByDate.get(hover.date)?.toFixed(2) ?? '—'} 分</b>
+                      <span>期末余额</span>
+                      <b>{anchor.remaining.toFixed(2)} 分</b>
+                    </>
+                  )}
+                </div>
+                {anchor && line.isWorkday && (
+                  <div className="ht-foot">
+                    距每日目标 {dailyTarget.toFixed(2)} 分
+                    {used >= dailyTarget
+                      ? ` 超出 ${(used - dailyTarget).toFixed(2)} 分`
+                      : ` 还差 ${(dailyTarget - used).toFixed(2)} 分`}
+                  </div>
+                )}
+              </>
+            )}
+          </HoverTip>
+        );
+      })()}
 
       <div className="legend cal-legend">
         <span className="cal-scale-wrap">

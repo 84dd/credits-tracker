@@ -2038,3 +2038,147 @@ tr.today td {
   color: var(--text-2);
   font-weight: 500;
 }
+
+/* 悬浮提示：挂 body 下，自动避让视口边缘 */
+.hover-tip {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  max-width: 260px;
+  padding: 8px 10px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 0.5px solid var(--border-strong);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
+  font-size: 11px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  animation: hover-tip-in 0.12s ease-out;
+}
+
+@keyframes hover-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.hover-tip-arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--surface);
+  border: 0.5px solid var(--border-strong);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.hover-tip[data-placement='top'] .hover-tip-arrow {
+  bottom: -5px;
+  border-top: none;
+  border-left: none;
+}
+
+.hover-tip[data-placement='bottom'] .hover-tip-arrow {
+  top: -5px;
+  border-bottom: none;
+  border-right: none;
+}
+
+.ht-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 0.5px solid var(--border);
+}
+
+.ht-date {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.ht-week {
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.ht-badge {
+  margin-left: auto;
+  font-size: 9.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 100px;
+  white-space: nowrap;
+}
+
+.ht-badge.ok {
+  color: #166b50;
+  background: rgba(29, 158, 117, 0.13);
+}
+
+.ht-badge.low {
+  color: #8f2a2a;
+  background: rgba(163, 45, 45, 0.1);
+}
+
+.ht-badge.rest {
+  color: #6d46c9;
+  background: rgba(139, 92, 246, 0.12);
+}
+
+.ht-badge.future {
+  color: var(--text-3);
+  background: var(--surface-2);
+}
+
+.ht-badge.reset {
+  color: var(--accent);
+  background: rgba(55, 138, 221, 0.12);
+}
+
+.ht-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 3px 14px;
+  align-items: baseline;
+}
+
+.ht-grid > span {
+  color: var(--text-3);
+}
+
+.ht-grid > b {
+  text-align: right;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.ht-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  color: var(--text-3);
+}
+
+.ht-row b {
+  color: var(--text-1);
+}
+
+.ht-foot {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 0.5px solid var(--border);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.ht-foot {
+  color: var(--text-2);
+}

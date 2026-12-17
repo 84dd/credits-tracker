@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { weekdayCn } from '../core/date';
+import HoverTip from './HoverTip';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -63,6 +65,21 @@ export default function ActivityHeatmap({
     };
   }, [history]);
 
+  /** 当前悬停格（日期 + 数值 + 视口矩形） */
+  const [hover, setHover] = useState<{ date: string; value: number; rect: DOMRect } | null>(null);
+
+  // 页面滚动时关闭提示，避免停留在旧位置
+  useEffect(() => {
+    if (!hover) return;
+    const close = () => setHover(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [hover]);
+
   // 左侧星期标签占 14px，格子均分剩余宽度
   const gap = 2;
   const cell = Math.max(
@@ -119,7 +136,10 @@ export default function ActivityHeatmap({
                   key={i}
                   className={`heat-cell l${levelOf(v)}${selected === date ? ' sel' : ''}`}
                   style={{ width: cell, height: cell }}
-                  title={`${date} · ${v > 0 ? `${fmt(v)} 分` : '无消耗'}`}
+                  onMouseEnter={(e) =>
+                    setHover({ date, value: v, rect: e.currentTarget.getBoundingClientRect() })
+                  }
+                  onMouseLeave={() => setHover((h) => (h?.date === date ? null : h))}
                   onClick={() => onSelect(date)}
                 />
               );
@@ -135,6 +155,21 @@ export default function ActivityHeatmap({
         ))}
         <span>多</span>
       </div>
+
+      {hover && (
+        <HoverTip anchor={hover.rect}>
+          <div className="ht-head">
+            <span className="ht-date">{hover.date}</span>
+            <span className="ht-week">{weekdayCn(hover.date)}</span>
+            <span className={`ht-badge ${hover.value > 0 ? 'ok' : 'future'}`}>
+              {hover.value > 0 ? `${fmt(hover.value)} 分` : '无消耗'}
+            </span>
+          </div>
+          <div className="ht-foot" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
+            点击查看当天用量
+          </div>
+        </HoverTip>
+      )}
     </section>
   );
 }
