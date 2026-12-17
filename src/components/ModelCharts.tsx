@@ -198,14 +198,18 @@ function AreaChart({
 
   return (
     <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="trend-svg" style={{ height: H }} role="img" aria-label="模型趋势">
-      {yTicks.map((t) => (
-        <g key={t.value}>
-          <line x1={padL} x2={W - padR} y1={t.y} y2={t.y} className="trend-grid" />
-          <text x={padL - 6} y={t.y + 3} className="trend-axis" textAnchor="end">
-            {axisNum(t.value)}
-          </text>
-        </g>
-      ))}
+      {yTicks.map((t) => {
+        // 1px 虚线对齐半像素，避免落在分数坐标上被拆成两行半透明（发虚）
+        const gy = Math.round(t.y) + 0.5;
+        return (
+          <g key={t.value}>
+            <line x1={padL} x2={W - padR} y1={gy} y2={gy} className="trend-grid" />
+            <text x={padL - 6} y={gy + 3} className="trend-axis" textAnchor="end">
+              {axisNum(t.value)}
+            </text>
+          </g>
+        );
+      })}
 
       <defs>
         <clipPath id="model-trend-clip">
@@ -214,20 +218,28 @@ function AreaChart({
       </defs>
 
       <g clipPath="url(#model-trend-clip)">
+        {/* 不描细边：0.8px 深色描边在非 Retina 屏上会被光栅化成阶梯状锯齿，
+            只保留填充让边缘由覆盖率抗锯齿平滑过渡 */}
         {areas.map((a) => (
-          <path key={a.name} d={a.d} fill={a.color} fillOpacity={0.55} stroke={a.color} strokeWidth={0.8} />
+          <path key={a.name} d={a.d} fill={a.color} fillOpacity={0.55} />
         ))}
       </g>
 
       {xTicks.map((t) => (
-        <text key={t.label} x={t.x} y={H - 4} className="trend-axis" textAnchor="middle">
+        <text key={t.label} x={Math.round(t.x)} y={H - 4} className="trend-axis" textAnchor="middle">
           {t.label}
         </text>
       ))}
 
       {hoverIdx !== null && (
         <g>
-          <line x1={px[hoverIdx]} x2={px[hoverIdx]} y1={padT} y2={baseY} className="trend-guide" />
+          <line
+            x1={Math.round(px[hoverIdx]) + 0.5}
+            x2={Math.round(px[hoverIdx]) + 0.5}
+            y1={padT}
+            y2={baseY}
+            className="trend-guide"
+          />
           <TipBox
             x={tipX}
             y={2}
@@ -283,6 +295,15 @@ function BarChart({
   );
   const maxV = Math.max(...totals, 0.0001);
   const yOf = (v: number) => padT + plotH * (1 - v / maxV);
+  /** 取整到整像素：柱体边界落在整数像素上，避免 1x 屏被光栅化出半透明毛边 */
+  const yPix = (v: number) => Math.round(yOf(v));
+  /** 柱子的横向像素边界：左右边都取整，宽度为整数 */
+  const barWidth = Math.max(1, Math.round(barW));
+  const barLeft = (i: number) => Math.round(padL + i * slot + (slot - barWidth) / 2);
+  /** 悬停高亮列取整对齐 */
+  const colX = (i: number) => Math.round(padL + i * slot);
+  const colW = (i: number) =>
+    Math.round(padL + (i + 1) * slot) - Math.round(padL + i * slot);
 
   const yTicks = [0, 1 / 3, 2 / 3, 1].map((f) => ({
     value: maxV * f,
@@ -325,20 +346,23 @@ function BarChart({
 
   return (
     <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="trend-svg" style={{ height: H }} role="img" aria-label="模型柱状图">
-      {yTicks.map((t) => (
-        <g key={t.value}>
-          <line x1={padL} x2={W - padR} y1={t.y} y2={t.y} className="trend-grid" />
-          <text x={padL - 6} y={t.y + 3} className="trend-axis" textAnchor="end">
-            {axisNum(t.value)}
-          </text>
-        </g>
-      ))}
+      {yTicks.map((t) => {
+        const gy = Math.round(t.y) + 0.5;
+        return (
+          <g key={t.value}>
+            <line x1={padL} x2={W - padR} y1={gy} y2={gy} className="trend-grid" />
+            <text x={padL - 6} y={gy + 3} className="trend-axis" textAnchor="end">
+              {axisNum(t.value)}
+            </text>
+          </g>
+        );
+      })}
 
       {hoverIdx !== null && (
         <rect
-          x={padL + hoverIdx * slot}
+          x={colX(hoverIdx)}
           y={padT}
-          width={slot}
+          width={colW(hoverIdx)}
           height={plotH}
           className="bar-hover-col"
         />
@@ -346,21 +370,22 @@ function BarChart({
 
       {bins.map((bin, i) => {
         let cum = 0;
+        const x = barLeft(i);
         return (
           <g key={bin.full}>
             {visible.map((v) => {
               const val = data.binValues[v.index][i];
-              const yBottom = yOf(cum);
-              const yTop = yOf(cum + val);
+              const yBottom = yPix(cum);
+              const yTop = yPix(cum + val);
               cum += val;
               if (val <= 0) return null;
               return (
                 <rect
                   key={v.name}
-                  x={padL + i * slot + (slot - barW) / 2}
+                  x={x}
                   y={yTop}
-                  width={barW}
-                  height={Math.max(0.6, yBottom - yTop)}
+                  width={barWidth}
+                  height={Math.max(1, yBottom - yTop)}
                   fill={v.color}
                   fillOpacity={hoverIdx === null || hoverIdx === i ? 0.82 : 0.45}
                 />
@@ -370,10 +395,10 @@ function BarChart({
         );
       })}
 
-      <line x1={padL} x2={W - padR} y1={baseY} y2={baseY} className="trend-grid" />
+      <line x1={padL} x2={W - padR} y1={Math.round(baseY) + 0.5} y2={Math.round(baseY) + 0.5} className="trend-grid" />
 
       {xTicks.map((t) => (
-        <text key={t.label} x={t.x} y={H - 4} className="trend-axis" textAnchor="middle">
+        <text key={t.label} x={Math.round(t.x)} y={H - 4} className="trend-axis" textAnchor="middle">
           {t.label}
         </text>
       ))}
@@ -627,12 +652,17 @@ function HourHeat({
     for (const h of data.aggs[v.index].hours) if (h > max) max = h;
   }
 
+  // 24 列的整数像素边界：格子落在整像素上，1x 屏不会出现半透明毛边
+  const colEdges = Array.from({ length: 25 }, (_, h) => Math.round(labelW + h * cellW));
+  const colW = (h: number) => colEdges[h + 1] - colEdges[h];
+
   const { hover, setHover, pick } = useChartHover(
     svgRef,
     { W, H, padL: labelW, padR: rightPad },
     (x, y) => {
       if (rows === 0) return null;
-      const col = Math.floor((x - labelW) / cellW);
+      let col = Math.floor((x - labelW) / cellW);
+      col = Math.min(23, Math.max(0, col));
       const row = Math.floor((y - top) / cellH);
       if (col < 0 || col > 23 || row < 0 || row >= rows) return null;
       return row * 24 + col;
@@ -662,7 +692,7 @@ function HourHeat({
       {[0, 3, 6, 9, 12, 15, 18, 21].map((h) => (
         <text
           key={h}
-          x={labelW + (h + 0.5) * cellW}
+          x={Math.round((colEdges[h] + colEdges[h + 1]) / 2)}
           y={10}
           className="trend-axis"
           textAnchor="middle"
@@ -684,9 +714,9 @@ function HourHeat({
               return (
                 <rect
                   key={h}
-                  x={labelW + h * cellW + 0.5}
+                  x={colEdges[h] + 1}
                   y={top + r * cellH + 1}
-                  width={Math.max(1, cellW - 1)}
+                  width={Math.max(1, colW(h) - 2)}
                   height={cellH - 2}
                   rx={2}
                   fill={val > 0 ? v.color : 'var(--surface-2)'}

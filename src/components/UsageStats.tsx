@@ -385,15 +385,18 @@ export default function UsageStats({
 
       <div className="trend-wrap" ref={wrapRef}>
         <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="trend-svg" role="img" aria-label="用量趋势">
-          {/* Y 轴：每档刻度都标数值 */}
-          {yTicks.map((t) => (
-            <g key={t.value}>
-              <line x1={padL} x2={W - padR} y1={t.y} y2={t.y} className="trend-grid" />
-              <text x={padL - 6} y={t.y + 3} className="trend-axis" textAnchor="end">
-                {axisNum(t.value)}
-              </text>
-            </g>
-          ))}
+          {/* Y 轴：每档刻度都标数值（1px 线对齐半像素，避免落在分数坐标上发虚） */}
+          {yTicks.map((t) => {
+            const gy = Math.round(t.y) + 0.5;
+            return (
+              <g key={t.value}>
+                <line x1={padL} x2={W - padR} y1={gy} y2={gy} className="trend-grid" />
+                <text x={padL - 6} y={gy + 3} className="trend-axis" textAnchor="end">
+                  {axisNum(t.value)}
+                </text>
+              </g>
+            );
+          })}
 
           <defs>
             <clipPath id="usage-plot-clip">
@@ -411,7 +414,7 @@ export default function UsageStats({
           {axisTicks.map((t) => (
             <text
               key={t.label}
-              x={padL + t.pos * plotW}
+              x={Math.round(padL + t.pos * plotW)}
               y={H - 4}
               className="trend-axis"
               textAnchor="middle"
@@ -442,8 +445,8 @@ export default function UsageStats({
           {hoverPt && hoverBucket && (
             <g className="trend-hover">
               <line
-                x1={hoverPt.x}
-                x2={hoverPt.x}
+                x1={Math.round(hoverPt.x) + 0.5}
+                x2={Math.round(hoverPt.x) + 0.5}
                 y1={padT}
                 y2={padT + plotH}
                 className="trend-guide"
