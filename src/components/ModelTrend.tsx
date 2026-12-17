@@ -101,8 +101,6 @@ export default function ModelTrend({
   onFocusChange,
   cycleStart,
   cycleEnd,
-  selectedModel,
-  onSelectModel,
 }: {
   rows: UsageRow[];
   /** 日历/热力图选中的某一天；非空时只看这一天 */
@@ -110,13 +108,11 @@ export default function ModelTrend({
   onFocusChange: (d: string | null) => void;
   cycleStart: string;
   cycleEnd: string;
-  /** 当前在模型构成中选中的模型（图例高亮） */
-  selectedModel: string | null;
-  /** 点击图例：联动模型构成选中该模型 */
-  onSelectModel: (m: string | null) => void;
 }) {
   const [range, setRange] = useState<Range>('today');
   const [hover, setHover] = useState<number | null>(null);
+  /** 图例点击隐藏的模型（仅在图表内生效） */
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
   const wrapRef = useRef<HTMLDivElement>(null);
   const [chartW, setChartW] = useState(640);
 
@@ -132,8 +128,8 @@ export default function ModelTrend({
   const singleDay = focusDate ?? (range === 'today' ? todayISO() : null);
 
   /** 时间轴刻度与每个模型在各刻度上的取值 */
-  const { xs, series, totalAt } = useMemo(() => {
-    const empty = { xs: [] as Array<{ pos: number; full: string }>, series: [] as Series[], totalAt: [] as number[] };
+  const { xs, series } = useMemo(() => {
+    const empty = { xs: [] as Array<{ pos: number; full: string }>, series: [] as Series[] };
 
     if (singleDay) {
       const list = rows
@@ -180,8 +176,7 @@ export default function ModelTrend({
         };
         shown.push(merged);
       }
-      const totalAt = points.map((_, i) => shown.reduce((n, s) => n + s.values[i], 0));
-      return { xs: points, series: shown, totalAt };
+      return { xs: points, series: shown };
     }
 
     // 多日：先确定日期窗口
@@ -244,9 +239,11 @@ export default function ModelTrend({
       pos: days.length === 1 ? 0.5 : i / (days.length - 1),
       full: d,
     }));
-    const totalAt = days.map((_, i) => series.reduce((n, s) => n + s.values[i], 0));
-    return { xs, series, totalAt };
+    return { xs, series };
   }, [rows, singleDay, range, cycleStart, cycleEnd]);
+
+  /** 实际显示的模型（去掉图例里点掉的） */
+  const visible = series.filter((s) => !hidden.has(s.name));
 
   // ── 几何 ──
   const W = Math.max(320, chartW);
@@ -258,19 +255,20 @@ export default function ModelTrend({
   const plotH = H - padT - padB;
   const plotW = W - padL - padR;
   const baseY = padT + plotH;
-  const maxV = Math.max(...totalAt, 0.0001);
+  const visibleTotalAt = xs.map((_, i) => visible.reduce((n, s) => n + s.values[i], 0));
+  const maxV = Math.max(...visibleTotalAt, 0.0001);
   const px = xs.map((x) => padL + x.pos * plotW);
   const yOf = (v: number) => padT + plotH * (1 - v / maxV);
 
-  /** 堆叠边界：boundary(k) = 前 k+1 个模型的累计值曲线 */
+  /** 堆叠边界：boundary(k) = 前 k+1 个可见模型的累计值曲线 */
   const boundary = (k: number) =>
     xs.map((_, i) => {
       let sum = 0;
-      for (let s = 0; s <= k; s++) sum += series[s].values[i];
+      for (let s = 0; s <= k; s++) sum += visible[s].values[i];
       return { x: px[i], y: yOf(sum) };
     });
 
-  const areas = series.map((s, k) => {
+  const areas = visible.map((s, k) => {
     if (xs.length === 0) return { d: '', color: s.color, name: s.name };
     const top = boundary(k);
     const bottom =
@@ -319,13 +317,15 @@ export default function ModelTrend({
   })();
 
   const isEmpty = xs.length === 0 || series.length === 0;
+  /** 图例里把所有模型都点掉了 */
+  const noVisible = !isEmpty && visible.length === 0;
 
-  // ── 悬停读数 ──
+  // ── 悬停读数（仅统计当前可见的模型） ──
   const hoverIdx = hover !== null && xs[hover] ? hover : null;
   const hoverItems =
     hoverIdx === null
       ? []
-      : series
+      : visible
           .map((s) => ({ name: s.name, color: s.color, value: s.values[hoverIdx] }))
           .filter((it) => it.value > 0.0001)
           .sort((a, b) => b.value - a.value);
@@ -367,6 +367,8 @@ export default function ModelTrend({
       <div className="trend-wrap" ref={wrapRef}>
         {isEmpty ? (
           <div className="detail-empty">这个区间没有请求记录</div>
+        ) : noVisible ? (
+          <div className="detail-empty">已隐藏全部模型，点击下方图例可恢复显示</div>
         ) : (
           <svg
             viewBox={`0 0 ${W} ${H}`}
@@ -421,7 +423,7 @@ export default function ModelTrend({
                     className="trend-tip-value"
                     textAnchor="end"
                   >
-                    {fmt(totalAt[hoverIdx])}
+                    {fmt(visibleTotalAt[hoverIdx])}
                   </text>
                   {tipItems.map((it, i) => (
                     <g key={it.name}>
@@ -473,16 +475,23 @@ export default function ModelTrend({
       {!isEmpty && (
         <div className="model-legend">
           {series.map((s) => {
-            const active = selectedModel === s.name;
+            const off = hidden.has(s.name);
             return (
               <button
                 type="button"
-                className={`model-legend-item${active ? ' active' : ''}`}
+                className={`model-legend-item${off ? ' off' : ''}`}
                 key={s.name}
-                title={s.name}
-                onClick={() => onSelectModel(active ? null : s.name)}
+                title={off ? `点击显示 ${s.name}` : `点击隐藏 ${s.name}`}
+                onClick={() =>
+                  setHidden((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(s.name)) next.delete(s.name);
+                    else next.add(s.name);
+                    return next;
+                  })
+                }
               >
-                <i style={{ background: s.color }} />
+                <i style={{ background: off ? 'var(--border-strong)' : s.color }} />
                 <span className="model-legend-name">{s.name}</span>
               </button>
             );

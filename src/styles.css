@@ -1697,6 +1697,15 @@ tr.today td {
   box-shadow: inset 0 0 0 1px rgba(55, 138, 221, 0.4);
 }
 
+.model-legend-item.off {
+  opacity: 0.55;
+}
+
+.model-legend-item.off .model-legend-name {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
 .model-legend-item i {
   width: 8px;
   height: 8px;
