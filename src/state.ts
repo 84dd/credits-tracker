@@ -19,6 +19,16 @@ export interface CachedQuota {
   fetchedAt: number;
 }
 
+/** 已归档的周期快照：切换周期后旧周期仍可回看 */
+export interface CycleSnapshot {
+  config: CycleConfig;
+  anchors: Anchor[];
+  /** 归档时间（0 = 按历史用量估算补出来的） */
+  archivedAt: number;
+  /** 周期总额度没有存档，按默认额度估算 */
+  estimatedTotal?: boolean;
+}
+
 export interface AccountState {
   uid: string;
   label?: string;
@@ -26,6 +36,8 @@ export interface AccountState {
   tracked: boolean;
   config: CycleConfig;
   anchors: Anchor[];
+  /** 已归档的历史周期（按 periodStart 升序） */
+  cycles?: CycleSnapshot[];
   quota?: CachedQuota;
   /** 逐日历史用量（日期 → 积分），本地缓存，避免重复拉取 */
   history?: Record<string, number>;
@@ -95,12 +107,105 @@ export function rollCycle(
   return { config: next, rolled };
 }
 
+/** 用逐日历史给某周期重建锚点快照（额度未知时按默认额度估算） */
+export function snapshotFromHistory(
+  config: CycleConfig,
+  history: Record<string, number>,
+): CycleSnapshot {
+  const anchors: Anchor[] = [];
+  let cum = 0;
+  let cur = config.periodStart;
+  // 只重建到周期最后一天；之后（如重置日当天）不再造数据
+  while (compareDate(cur, config.periodEnd) < 0) {
+    cum += history[cur] ?? 0;
+    anchors.push({
+      id: `hist-${cur}`,
+      date: cur,
+      remaining: Math.round((config.totalCredits - cum) * 100) / 100,
+      recordedAt: 0,
+      source: 'auto',
+    });
+    cur = addDays(cur, 1);
+  }
+  return { config, anchors, archivedAt: 0, estimatedTotal: true };
+}
+
+/** 归档一个周期：同一 periodStart 只保留一份（真实归档优先于估算） */
+export function archiveCycle(
+  cycles: CycleSnapshot[] | undefined,
+  config: CycleConfig,
+  anchors: Anchor[],
+): CycleSnapshot[] {
+  const list = (cycles ?? []).filter((c) => c.config.periodStart !== config.periodStart);
+  list.push({ config, anchors, archivedAt: Date.now() });
+  return list.sort((a, b) => compareDate(a.config.periodStart, b.config.periodStart)).slice(-24);
+}
+
+/**
+ * 用逐日历史补齐历史周期：从当前周期往前，逐月重建能覆盖到的周期。
+ * 只在逐日历史覆盖到该周期起点时才重建（避免半截周期误导）；
+ * 已经归档过的周期保留原样。返回新的归档列表（无变化时返回原引用）。
+ */
+export function backfillCycles(
+  config: CycleConfig,
+  history: Record<string, number> | undefined,
+  cycles: CycleSnapshot[] | undefined,
+  max = 12,
+): CycleSnapshot[] {
+  if (!history) return cycles ?? [];
+  const days = Object.keys(history).filter((d) => history[d] !== undefined);
+  if (days.length === 0) return cycles ?? [];
+  const earliest = days.reduce((a, b) => (a < b ? a : b));
+  const list = [...(cycles ?? [])];
+  let added = false;
+  let end = config.periodStart;
+  for (let i = 0; i < max; i += 1) {
+    const start = addMonths(end, -1);
+    if (start < earliest) break;
+    if (!list.some((c) => c.config.periodStart === start)) {
+      list.push(
+        snapshotFromHistory(
+          // 旧周期的总额度没有存档，先按当前额度估算（可在界面上改）
+          { ...config, periodStart: start, periodEnd: end },
+          history,
+        ),
+      );
+      added = true;
+    }
+    end = start;
+  }
+  if (!added) return cycles ?? list;
+  return list.sort((a, b) => compareDate(a.config.periodStart, b.config.periodStart)).slice(-24);
+}
+
+/** 修改归档周期的总额度；估算快照会按逐日历史重算剩余曲线 */
+export function updateArchivedTotal(
+  cycles: CycleSnapshot[] | undefined,
+  periodStart: string,
+  total: number,
+  history: Record<string, number> | undefined,
+): CycleSnapshot[] {
+  return (cycles ?? []).map((c) => {
+    if (c.config.periodStart !== periodStart) return c;
+    const config = { ...c.config, totalCredits: total };
+    if (c.estimatedTotal) {
+      // 保持估算标记：用户改完额度后仍可按新额度重算剩余曲线
+      return { ...snapshotFromHistory(config, history ?? {}), archivedAt: c.archivedAt };
+    }
+    return { ...c, config };
+  });
+}
+
 /** 取指定日期当天或之前最近的一条快照 */
-export function latestAnchor(account: AccountState, date: ISODate): Anchor | null {
-  const candidates = account.anchors
+export function latestAnchorIn(anchors: Anchor[], date: ISODate): Anchor | null {
+  const candidates = anchors
     .filter((a) => compareDate(a.date, date) <= 0)
     .sort((a, b) => compareDate(a.date, b.date) || a.recordedAt - b.recordedAt);
   return candidates.length ? candidates[candidates.length - 1] : null;
+}
+
+export function latestAnchor(account: AccountState, date: ISODate): Anchor | null {
+  return latestAnchorIn(account.anchors, date);
 }
 
 /** 同一天多次录入时只保留一条：覆盖同日期的手动记录 */

@@ -1099,6 +1099,7 @@ export default function ModelCharts({
   onFocusChange,
   cycleStart,
   cycleEnd,
+  anchorDate,
 }: {
   rows: UsageRow[];
   /** 日历/热力图选中的某一天；非空时只看这一天 */
@@ -1106,7 +1107,10 @@ export default function ModelCharts({
   onFocusChange: (d: string | null) => void;
   cycleStart: string;
   cycleEnd: string;
+  /** 「今天 / 7 天」的基准日（查看历史周期时为该周期最后一天） */
+  anchorDate?: string;
 }) {
+  const baseDay = anchorDate ?? todayISO();
   // 默认看全部记录（用户更关心累计分布，而不是只有今天的数据）
   const [range, setRange] = useState<Range>('all');
   const [view, setView] = useState<View>('trend');
@@ -1114,11 +1118,11 @@ export default function ModelCharts({
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const { wrapRef, chartW } = useChartWidth();
 
-  const singleDay = focusDate ?? (range === 'today' ? todayISO() : null);
+  const singleDay = focusDate ?? (range === 'today' ? baseDay : null);
 
   const days = useMemo(() => {
     if (singleDay) return [] as string[];
-    const today = new Date(`${todayISO()}T00:00:00`);
+    const today = new Date(`${baseDay}T00:00:00`);
     let from: Date;
     let to: Date = today;
     if (range === 'cycle') {
@@ -1154,7 +1158,7 @@ export default function ModelCharts({
 
   const periodLabel = (() => {
     if (singleDay) return singleDay;
-    const today = todayISO();
+    const today = baseDay;
     if (range === '7d') {
       const d = new Date(`${today}T00:00:00`);
       d.setDate(d.getDate() - 6);

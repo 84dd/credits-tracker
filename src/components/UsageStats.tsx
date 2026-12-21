@@ -98,6 +98,7 @@ export default function UsageStats({
   onFocusChange,
   cycleStart,
   cycleEnd,
+  anchorDate,
 }: {
   rows: UsageRow[];
   /** 从热力图选中的某一天；非空时覆盖周期选择 */
@@ -106,7 +107,10 @@ export default function UsageStats({
   /** 当前计费周期边界（周期起点 / 重置日，重置日不含） */
   cycleStart: string;
   cycleEnd: string;
+  /** 「今天 / 7 天」的基准日（查看历史周期时为该周期最后一天） */
+  anchorDate?: string;
 }) {
+  const baseDay = anchorDate ?? todayISO();
   const [range, setRange] = useState<Range>('today');
   const [open, setOpen] = useState(false);
   /** 明细视图：按日汇总 / 按次列出 */
@@ -126,7 +130,7 @@ export default function UsageStats({
   }, []);
 
   /** 实际生效的日期范围：热力图选中日优先 */
-  const singleDay = focusDate ?? (range === 'today' ? todayISO() : null);
+  const singleDay = focusDate ?? (range === 'today' ? baseDay : null);
 
   const filtered = useMemo(() => {
     if (singleDay) return rows.filter((r) => r.requestTime.slice(0, 10) === singleDay);
@@ -137,7 +141,7 @@ export default function UsageStats({
       });
     }
     if (range === 'all') return rows;
-    const today = new Date(`${todayISO()}T00:00:00`);
+    const today = new Date(`${baseDay}T00:00:00`);
     const from = new Date(today);
     from.setDate(from.getDate() - 6);
     const fromStr = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(
@@ -286,7 +290,7 @@ export default function UsageStats({
   /** 当前展示的时间范围文案 */
   const periodLabel = (() => {
     if (singleDay) return singleDay;
-    const today = todayISO();
+    const today = baseDay;
     if (range === '7d') {
       const d = new Date(`${today}T00:00:00`);
       d.setDate(d.getDate() - 6);

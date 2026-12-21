@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMonths,
+  archiveCycle,
+  backfillCycles,
   defaultAccount,
   groupUsage,
   latestAnchor,
@@ -8,7 +10,9 @@ import {
   maskCompany,
   newAnchor,
   rollCycle,
+  snapshotFromHistory,
   toCsv,
+  updateArchivedTotal,
   upsertAnchor,
   type AppState,
 } from '../src/state';
@@ -155,5 +159,66 @@ describe('AppState 形态', () => {
     };
     const parsed = JSON.parse(JSON.stringify(state)) as AppState;
     expect(parsed.accounts['uid-1'].config.periodStart).toBe('2026-11-19');
+  });
+});
+
+describe('历史周期归档', () => {
+  const cycle: CycleConfig = { ...baseConfig, periodStart: '2026-12-19', periodEnd: '2027-01-19', totalCredits: 12000 };
+
+  it('归档旧周期并按 periodStart 去重', () => {
+    const anchors = [newAnchor('2026-12-01', 5000, 'auto')];
+    const first = archiveCycle(undefined, baseConfig, anchors);
+    expect(first).toHaveLength(1);
+    expect(first[0].config.periodStart).toBe('2026-11-19');
+    expect(first[0].anchors).toHaveLength(1);
+    expect(first[0].estimatedTotal).toBeFalsy();
+    const second = archiveCycle(first, baseConfig, [newAnchor('2026-12-02', 4000, 'auto')]);
+    expect(second).toHaveLength(1);
+    expect(second[0].anchors[0].date).toBe('2026-12-02');
+  });
+
+  it('用逐日历史重建周期快照：逐日累计、剩余递减', () => {
+    const snap = snapshotFromHistory(baseConfig, {
+      '2026-11-19': 100,
+      '2026-11-20': 200,
+    });
+    expect(snap.config.periodStart).toBe('2026-11-19');
+    expect(snap.estimatedTotal).toBe(true);
+    expect(snap.anchors[0].remaining).toBe(9900);
+    expect(snap.anchors[1].remaining).toBe(9700);
+    // 周期末（12-18）时累计 = 300
+    const last = snap.anchors[snap.anchors.length - 1];
+    expect(last.date).toBe('2026-12-18');
+    expect(last.remaining).toBe(9700);
+  });
+
+  it('回填历史周期：只补逐日历史覆盖到的周期', () => {
+    const history = {
+      '2026-11-19': 100,
+      '2026-11-20': 200,
+      '2026-12-19': 50,
+      '2026-12-20': 60,
+    };
+    const cycles = backfillCycles(cycle, history, undefined);
+    // 当前周期 12-19 起，往前补 11-19 ~ 12-19 一个周期
+    expect(cycles).toHaveLength(1);
+    expect(cycles[0].config.periodStart).toBe('2026-11-19');
+    expect(cycles[0].config.periodEnd).toBe('2026-12-19');
+    // 再跑一次不会重复补
+    const again = backfillCycles(cycle, history, cycles);
+    expect(again).toHaveLength(1);
+  });
+
+  it('历史覆盖不到完整周期时不回填', () => {
+    const history = { '2026-12-10': 10 };
+    expect(backfillCycles(cycle, history, undefined)).toHaveLength(0);
+  });
+
+  it('修正历史周期总额度：估算快照按新额度重算', () => {
+    const cycles = backfillCycles(cycle, { '2026-11-19': 100 }, undefined);
+    const updated = updateArchivedTotal(cycles, '2026-11-19', 20000, { '2026-11-19': 100 });
+    expect(updated[0].config.totalCredits).toBe(20000);
+    expect(updated[0].anchors[0].remaining).toBe(19900);
+    expect(updated[0].estimatedTotal).toBe(true);
   });
 });

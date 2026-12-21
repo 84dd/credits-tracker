@@ -19,6 +19,10 @@ interface Props {
   /** 追平节奏下的每日目标 = 基准 + 追平 */
   dailyTarget: number;
   asOf: ISODate;
+  /** 查看的是历史周期：不标记「今天」（避免把周期最后一天误标成今天） */
+  past?: boolean;
+  /** 周期已结束：最后一天不再显示「待消耗」，按实际数据展示 */
+  ended?: boolean;
   /** 点击某天时回调（用于让模型构成等区块跟随） */
   onSelectDate: (date: string) => void;
   /** 当前选中的日期（高亮） */
@@ -71,6 +75,8 @@ export default function CalendarBoard({
   total,
   dailyTarget,
   asOf,
+  past = false,
+  ended = false,
   onSelectDate,
   selectedDate,
   onExport,
@@ -176,7 +182,7 @@ export default function CalendarBoard({
                   const date = `${month}-${String(day).padStart(2, '0')}`;
                   const line = byDate.get(date);
                   const anchor = byAnchor.get(date);
-                  const isToday = date === asOf;
+                  const isToday = !past && date === asOf;
 
                   if (!line) {
                     return (
@@ -186,7 +192,7 @@ export default function CalendarBoard({
                     );
                   }
 
-                  const future = line.inPeriod && date > asOf;
+                  const future = line.inPeriod && !ended && date > asOf;
                   const used = usedByDate.get(date) ?? 0;
                   const ratio = used / target;
                   const graded = line.inPeriod && !future && !line.isResetDay && anchor !== undefined;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LogicalSize } from '@tauri-apps/api/dpi';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { buildDailyLines, calcAsOf } from './core/engine';
-import { weekdayCn, weekdayOf } from './core/date';
+import { addDays, weekdayCn, weekdayOf } from './core/date';
 import CalendarBoard from './components/CalendarBoard';
 import ActivityHeatmap from './components/ActivityHeatmap';
 import UsageStats from './components/UsageStats';
@@ -31,18 +31,23 @@ import {
   type LocalAccount,
 } from './api';
 import {
+  archiveCycle,
+  backfillCycles,
   defaultAccount,
   emptyState,
   groupUsage,
   latestAnchor,
+  latestAnchorIn,
   maskName,
   newAnchor,
   rollCycle,
   toCsv,
+  updateArchivedTotal,
   upsertAnchor,
   type AccountState,
   type Anchor,
   type AppState,
+  type CycleSnapshot,
   type UsageGroup,
   type UsageRow,
 } from './state';
@@ -95,6 +100,15 @@ function applyUsageToState(
     anchors.push(newAnchor(today, quota.remaining, 'auto'));
   }
 
+  const nextStart = quota.cycleStart || base.config.periodStart;
+  const nextEnd = quota.resetDate || base.config.periodEnd;
+  // 周期发生滚动：先把旧周期的快照归档，再写入新周期的数据
+  let cycles = base.cycles;
+  if (nextStart !== base.config.periodStart && base.anchors.length > 0) {
+    cycles = archiveCycle(cycles, base.config, base.anchors);
+  }
+  cycles = backfillCycles({ ...base.config, periodStart: nextStart, periodEnd: nextEnd }, base.history, cycles);
+
   return {
     ...prev,
     activeUid: uid,
@@ -104,11 +118,12 @@ function applyUsageToState(
         ...base,
         label: base.label || quota.displayName,
         anchors,
+        cycles,
         config: {
           ...base.config,
           totalCredits: quota.total,
-          periodStart: quota.cycleStart || base.config.periodStart,
-          periodEnd: quota.resetDate || base.config.periodEnd,
+          periodStart: nextStart,
+          periodEnd: nextEnd,
         },
       },
     },
@@ -287,6 +302,8 @@ export default function App() {
   /** 企业额度直读是否已打通（打通后就不再提示"登录已过期"这类通道问题） */
   const [enterpriseOk, setEnterpriseOk] = useState(false);
   const [asOf, setAsOf] = useState(todayISO());
+  /** 正在查看的历史周期（按 periodStart 匹配）；null = 当前周期 */
+  const [viewCycle, setViewCycle] = useState<string | null>(null);
   /** 时钟 tick：每分钟刷新一次，驱动“应消耗”的当天实时折算 */
   const [nowTick, setNowTick] = useState(() => Date.now());
   /** 最近一次成功同步数据的时间（用于托盘“更新 HH:MM”）；0 = 本次启动尚未同步 */
@@ -311,26 +328,6 @@ export default function App() {
   const usageRef = useRef<HTMLDivElement>(null);
   /** 周期内的请求明细（趋势、明细表、模型构成都从这里派生） */
   const [usageRows, setUsageRows] = useState<UsageRow[] | null>(null);
-  /** 全部范围的模型统计（默认视图，不随选中日期变化） */
-  const allUsage = useMemo<UsageGroup[] | null>(
-    () => (usageRows && usageRows.length ? groupUsage(usageRows, 'model') : null),
-    [usageRows],
-  );
-  /** 当前选中日期范围的模型统计（未选日期时为 null） */
-  const dayUsage = useMemo<UsageGroup[] | null>(() => {
-    if (!focusDate || !usageRows) return null;
-    const rows = usageRows.filter((r) => r.requestTime.slice(0, 10) === focusDate);
-    return rows.length ? groupUsage(rows, 'model') : null;
-  }, [usageRows, focusDate]);
-  /** 卡片列表数据：默认展示全部模型；选中日期后切换为该日模型 */
-  const usage = focusDate ? dayUsage : allUsage;
-  /** 点选模型在两个范围的明细（全部 / 当前选中日） */
-  const modelDetail = useMemo(() => {
-    if (!selectedModel || !usageRows) return null;
-    const all = usageRows.filter((r) => r.model === selectedModel);
-    const day = focusDate ? all.filter((r) => r.requestTime.slice(0, 10) === focusDate) : null;
-    return { all, day };
-  }, [selectedModel, focusDate, usageRows]);
   // 窗口高度跟着内容走：只在数据首次就绪时校准一次，之后不再干扰用户手动调整
   useAutoHeight(`${state ? 'ready' : 'empty'}-${enterpriseOk ? 'on' : 'off'}-${usageRows?.length ?? 0}`);
   const [dataPath, setDataPath] = useState('');
@@ -539,9 +536,16 @@ export default function App() {
           const seeded = defaultAccount(account.uid);
           base.accounts[account.uid] = { ...seeded, tracked: true };
         } else {
+          const rolled = rollCycle(existing.config, today);
+          let cycles = existing.cycles;
+          if (rolled.rolled && existing.anchors.length > 0) {
+            cycles = archiveCycle(cycles, existing.config, existing.anchors);
+          }
+          cycles = backfillCycles(rolled.config, existing.history, cycles);
           base.accounts[account.uid] = {
             ...existing,
-            config: rollCycle(existing.config, today).config,
+            config: rolled.config,
+            cycles,
           };
         }
       }
@@ -603,6 +607,54 @@ export default function App() {
   const account: AccountState | null =
     visibleAccounts.find((a) => a.uid === state?.activeUid) ?? visibleAccounts[0] ?? null;
 
+  /** 已归档的历史周期（含用逐日历史补出来的） */
+  const cycles = account?.cycles ?? [];
+  /** 正在查看的历史周期快照；null = 当前周期 */
+  const viewSnap =
+    viewCycle && account && viewCycle !== account.config.periodStart
+      ? cycles.find((c) => c.config.periodStart === viewCycle) ?? null
+      : null;
+  const viewingPast = !!viewSnap;
+
+  /** 当前查看范围对应的配置与快照（当前周期或历史周期） */
+  const effConfig: CycleConfig | null = viewSnap ? viewSnap.config : account?.config ?? null;
+  const effAnchors: Anchor[] = viewSnap ? viewSnap.anchors : account?.anchors ?? [];
+
+  /**
+   * 按当前查看的周期过滤请求明细：
+   * 当前周期直接沿用全量缓存；历史周期只取落在该周期内的行。
+   */
+  const scopedRows = useMemo<UsageRow[] | null>(() => {
+    if (!usageRows) return null;
+    if (!viewSnap) return usageRows;
+    const { periodStart, periodEnd } = viewSnap.config;
+    return usageRows.filter((r) => {
+      const d = r.requestTime.slice(0, 10);
+      return d >= periodStart && d < periodEnd;
+    });
+  }, [usageRows, viewSnap]);
+
+  /** 全部范围的模型统计（默认视图，不随选中日期变化） */
+  const allUsage = useMemo<UsageGroup[] | null>(
+    () => (scopedRows && scopedRows.length ? groupUsage(scopedRows, 'model') : null),
+    [scopedRows],
+  );
+  /** 当前选中日期范围的模型统计（未选日期时为 null） */
+  const dayUsage = useMemo<UsageGroup[] | null>(() => {
+    if (!focusDate || !scopedRows) return null;
+    const rows = scopedRows.filter((r) => r.requestTime.slice(0, 10) === focusDate);
+    return rows.length ? groupUsage(rows, 'model') : null;
+  }, [scopedRows, focusDate]);
+  /** 卡片列表数据：默认展示全部模型；选中日期后切换为该日模型 */
+  const usage = focusDate ? dayUsage : allUsage;
+  /** 点选模型在两个范围的明细（全部 / 当前选中日） */
+  const modelDetail = useMemo(() => {
+    if (!selectedModel || !scopedRows) return null;
+    const all = scopedRows.filter((r) => r.model === selectedModel);
+    const day = focusDate ? all.filter((r) => r.requestTime.slice(0, 10) === focusDate) : null;
+    return { all, day };
+  }, [selectedModel, focusDate, scopedRows]);
+
   const patchAccount = useCallback((patch: Partial<AccountState>) => {
     setState((prev) => {
       if (!prev || !prev.activeUid) return prev;
@@ -623,17 +675,22 @@ export default function App() {
     [account, patchAccount],
   );
 
+  /** 当前周期滚动后，确保「历史周期」视图不会停留在已被替换的快照上 */
+  useEffect(() => {
+    if (viewCycle && viewCycle === account?.config.periodStart) setViewCycle(null);
+  }, [viewCycle, account?.config.periodStart]);
+
   const remaining = useMemo(
-    () => (account ? (latestAnchor(account, asOf)?.remaining ?? 0) : 0),
-    [account, asOf],
+    () => (account ? (latestAnchorIn(effAnchors, asOf)?.remaining ?? 0) : 0),
+    [account, effAnchors, asOf],
   );
 
   const stats = useMemo(
-    () => (account ? calcAsOf(account.config, asOf, remaining, new Date(nowTick)) : null),
-    [account, asOf, remaining, nowTick],
+    () => (effConfig ? calcAsOf(effConfig, asOf, remaining, new Date(nowTick)) : null),
+    [effConfig, asOf, remaining, nowTick],
   );
 
-  const lines = useMemo(() => (account ? buildDailyLines(account.config) : []), [account]);
+  const lines = useMemo(() => (effConfig ? buildDailyLines(effConfig) : []), [effConfig]);
 
   /**
    * 推送给托盘菜单的统计：始终按「今天」的真实数据计算，与窗口同一口径
@@ -807,14 +864,14 @@ export default function App() {
     const timer = window.setInterval(() => {
       setNowTick(Date.now());
       const t = todayISO();
-      // 只向前切换：手动选过未来日期时不会被拉回
-      if (t > asOf) {
+      // 只向前切换：手动选过未来日期时不会被拉回；查看历史周期时保持不动
+      if (!viewingPast && t > asOf) {
         setAsOf(t);
         void syncEnterprise(remote);
       }
     }, 60000);
     return () => window.clearInterval(timer);
-  }, [asOf, remote, syncEnterprise]);
+  }, [asOf, remote, syncEnterprise, viewingPast]);
 
   if (!state) {
     return (
@@ -839,14 +896,59 @@ export default function App() {
     );
   }
 
-  const currentAnchor = latestAnchor(account, asOf);
+  const currentAnchor = latestAnchorIn(effAnchors, asOf);
   const hasAnchor = !!currentAnchor;
+
+  /** 可选周期列表：历史归档（含估算）+ 当前周期，按时间升序 */
+  const cycleOptions = (() => {
+    const list: Array<{ start: string; end: string; past: boolean }> = [];
+    for (const c of cycles) {
+      list.push({ start: c.config.periodStart, end: c.config.periodEnd, past: true });
+    }
+    list.push({
+      start: account.config.periodStart,
+      end: account.config.periodEnd,
+      past: false,
+    });
+    return list.sort((a, b) => a.start.localeCompare(b.start));
+  })();
+
+  /** 切换查看的周期：历史周期自动把计算日期落到该周期最后一天 */
+  const switchCycle = (start: string | null) => {
+    if (!start || start === account.config.periodStart) {
+      setViewCycle(null);
+      setAsOf(todayISO());
+      setFocusDate(null);
+      setSelectedModel(null);
+      return;
+    }
+    const snap = cycles.find((c) => c.config.periodStart === start);
+    if (!snap) return;
+    setViewCycle(start);
+    setAsOf(addDays(snap.config.periodEnd, -1));
+    setFocusDate(null);
+    setSelectedModel(null);
+  };
+
+  /** 修正历史周期（估算）的总额度：按逐日历史重算剩余曲线 */
+  const patchPastTotal = (total: number) => {
+    if (!viewSnap || !Number.isFinite(total)) return;
+    patchAccount({
+      cycles: updateArchivedTotal(
+        account.cycles,
+        viewSnap.config.periodStart,
+        total,
+        account.history,
+      ),
+    });
+  };
   /** 计算日期步进：±1 天，夹在周期范围内 */
   const stepDate = (days: number) => {
+    if (!effConfig) return;
     const d = new Date(`${asOf}T00:00:00`);
     d.setDate(d.getDate() + days);
     const next = d.toISOString().slice(0, 10);
-    if (next >= account.config.periodStart && next <= account.config.periodEnd) {
+    if (next >= effConfig.periodStart && next <= effConfig.periodEnd) {
       setAsOf(next);
     }
   };
@@ -855,13 +957,11 @@ export default function App() {
     stats && stats.totalWorkdays > 0
       ? Math.round((stats.elapsedWorkdays / stats.totalWorkdays) * 100)
       : 0;
-  const pct = (v: number) =>
-    account && account.config.totalCredits > 0
-      ? Math.round((v / account.config.totalCredits) * 100)
-      : 0;
+  const effTotal = effConfig?.totalCredits ?? 0;
+  const pct = (v: number) => (effTotal > 0 ? Math.round((v / effTotal) * 100) : 0);
   const remainPct =
-    currentAnchor && account.config.totalCredits > 0
-      ? Math.max(0, Math.min(100, (currentAnchor.remaining / account.config.totalCredits) * 100))
+    currentAnchor && effTotal > 0
+      ? Math.max(0, Math.min(100, (currentAnchor.remaining / effTotal) * 100))
       : 0;
 
   const statusText = !hasAnchor
@@ -894,12 +994,12 @@ export default function App() {
       工作日: l.isResetDay ? '重置日' : l.isWorkday ? '是' : '否',
       累计工作日: l.cumulativeWorkdays,
       达标剩余上限: l.targetRemaining.toFixed(2),
-      实际剩余: account.anchors.find((a) => a.date === l.date)?.remaining.toFixed(2) ?? '',
+      实际剩余: effAnchors.find((a) => a.date === l.date)?.remaining.toFixed(2) ?? '',
     }));
     const csv = toCsv(rows, ['日期', '星期', '工作日', '累计工作日', '达标剩余上限', '实际剩余']);
     try {
       const path = await exportCsv(
-        `credits-${account.uid.slice(0, 8)}-${account.config.periodStart}.csv`,
+        `credits-${account.uid.slice(0, 8)}-${effConfig?.periodStart ?? account.config.periodStart}.csv`,
         `\ufeff${csv}`,
       );
       notify(`已导出到 ${path}`);
@@ -913,14 +1013,47 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-left">
           <span className="app-title">积分追踪</span>
-          <span className="app-sub">
-            {account.config.periodStart} – {account.config.periodEnd}
+          <span className="cycle-nav" role="group" aria-label="切换周期">
+            <button
+              className="cycle-step"
+              aria-label="上一周期"
+              title="上一周期"
+              disabled={(() => {
+                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
+                return i <= 0;
+              })()}
+              onClick={() => {
+                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
+                if (i > 0) switchCycle(cycleOptions[i - 1].start);
+              }}
+            >
+              ‹
+            </button>
+            <span className={`app-sub${viewingPast ? ' past' : ''}`}>
+              {effConfig?.periodStart} – {effConfig?.periodEnd}
+            </span>
+            <button
+              className="cycle-step"
+              aria-label="下一周期"
+              title="下一周期"
+              disabled={(() => {
+                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
+                return i < 0 || i >= cycleOptions.length - 1;
+              })()}
+              onClick={() => {
+                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
+                if (i >= 0 && i < cycleOptions.length - 1) switchCycle(cycleOptions[i + 1].start);
+              }}
+            >
+              ›
+            </button>
           </span>
+          {viewingPast && <span className="chip past-tag">历史周期</span>}
           {hasAnchor ? (
             <span
               className="app-quota"
-              title={`总额度 ${fmt(account.config.totalCredits, 0)} 分 · 已用 ${fmt(
-                account.config.totalCredits - currentAnchor.remaining,
+              title={`总额度 ${fmt(effTotal, 0)} 分 · 已用 ${fmt(
+                effTotal - currentAnchor.remaining,
               )} 分 · 剩余 ${Math.round(remainPct)}%`}
             >
               <span className="app-quota-text">
@@ -928,7 +1061,7 @@ export default function App() {
                   <b>{fmt(currentAnchor.remaining)}</b>
                   <span className="app-quota-total">
                     {' '}
-                    / {fmt(account.config.totalCredits, 0)} 分
+                    / {fmt(effTotal, 0)} 分
                   </span>
                 </span>
                 <span className="app-quota-pct">{Math.round(remainPct)}%</span>
@@ -939,7 +1072,7 @@ export default function App() {
             </span>
           ) : (
             <span className="app-total">
-              总额度 {fmt(account.config.totalCredits, 0)} 分
+              总额度 {fmt(effTotal, 0)} 分
             </span>
           )}
           <span className="app-account" title={reveal ? '' : '点「显示」查看完整账号'}>
@@ -985,22 +1118,22 @@ export default function App() {
             <button
               className="date-step"
               onClick={() => stepDate(-1)}
-              disabled={asOf <= account.config.periodStart}
+              disabled={!effConfig || asOf <= effConfig.periodStart}
               aria-label="前一天"
             >
               ‹
             </button>
             <MiniDatePop
               value={asOf}
-              min={account.config.periodStart}
-              max={account.config.periodEnd}
+              min={effConfig?.periodStart ?? asOf}
+              max={effConfig?.periodEnd ?? asOf}
               onChange={setAsOf}
               ariaLabel="选择计算日期"
             />
             <button
               className="date-step"
               onClick={() => stepDate(1)}
-              disabled={asOf >= account.config.periodEnd}
+              disabled={!effConfig || asOf >= effConfig.periodEnd}
               aria-label="后一天"
             >
               ›
@@ -1041,6 +1174,44 @@ export default function App() {
         {syncState === 'error' && syncMsg && (
           <div className="banner warn">
             自动同步不可用：{syncMsg}　—— 复制面板上的数字，工具会自动捕获。
+          </div>
+        )}
+
+        {viewingPast && viewSnap && (
+          <div className="banner info past-banner">
+            <span>
+              正在查看历史周期 <b>{viewSnap.config.periodStart} ~ {viewSnap.config.periodEnd}</b>
+              {viewSnap.estimatedTotal
+                ? '（由每日消耗记录重建；该周期总额度没有存档，暂按当前周期额度估算）'
+                : '（已归档快照）'}
+            </span>
+            {viewSnap.estimatedTotal && (
+              <label className="past-total">
+                总额度
+                <input
+                  type="number"
+                  value={viewSnap.config.totalCredits}
+                  onChange={(e) => patchPastTotal(Number(e.target.value))}
+                />
+                分
+              </label>
+            )}
+            {viewSnap.estimatedTotal && (
+              <span className="past-hint">按当前周期额度估算，可改</span>
+            )}
+            {viewSnap.estimatedTotal &&
+              (() => {
+                const last = viewSnap.anchors[viewSnap.anchors.length - 1];
+                if (!last || last.remaining >= 0) return null;
+                return (
+                  <span className="past-hint warn-text">
+                    该周期累计已超估算额度 {fmt(-last.remaining)} 分，请调整总额度
+                  </span>
+                );
+              })()}
+            <button className="link" onClick={() => switchCycle(null)}>
+              回到当前周期
+            </button>
           </div>
         )}
 
@@ -1129,7 +1300,7 @@ export default function App() {
           </div>
         </section>
 
-        {account.quota && account.quota.groups.length > 0 && (
+        {!viewingPast && account.quota && account.quota.groups.length > 0 && (
           <section className="card">
             <div className="card-head">
               <span className="card-title">额度构成</span>
@@ -1162,23 +1333,26 @@ export default function App() {
 
         <CalendarBoard
           lines={lines}
-          anchors={account.anchors}
-          total={account.config.totalCredits}
+          anchors={effAnchors}
+          total={effTotal}
           dailyTarget={stats.perWorkday + stats.catchUpPerDay}
           onSelectDate={setFocusDate}
           selectedDate={focusDate}
           asOf={stats.effectiveDate}
+          past={viewingPast}
+          ended={viewingPast}
           onExport={() => void doExport()}
         />
 
         <div ref={usageRef}>
-          {usageRows && usageRows.length > 0 && (
+          {scopedRows && scopedRows.length > 0 && (
             <UsageStats
-              rows={usageRows}
+              rows={scopedRows}
               focusDate={focusDate}
               onFocusChange={setFocusDate}
-              cycleStart={account.config.periodStart}
-              cycleEnd={account.config.periodEnd}
+              cycleStart={effConfig?.periodStart ?? account.config.periodStart}
+              cycleEnd={effConfig?.periodEnd ?? account.config.periodEnd}
+              anchorDate={viewingPast && effConfig ? addDays(effConfig.periodEnd, -1) : undefined}
             />
           )}
         </div>
@@ -1196,13 +1370,14 @@ export default function App() {
           />
         )}
 
-        {usageRows && usageRows.length > 0 && (
+        {scopedRows && scopedRows.length > 0 && (
           <ModelCharts
-            rows={usageRows}
+            rows={scopedRows}
             focusDate={focusDate}
             onFocusChange={setFocusDate}
-            cycleStart={account.config.periodStart}
-            cycleEnd={account.config.periodEnd}
+            cycleStart={effConfig?.periodStart ?? account.config.periodStart}
+            cycleEnd={effConfig?.periodEnd ?? account.config.periodEnd}
+            anchorDate={viewingPast && effConfig ? addDays(effConfig.periodEnd, -1) : undefined}
           />
         )}
 

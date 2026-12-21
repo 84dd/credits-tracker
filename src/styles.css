@@ -2194,3 +2194,74 @@ tr.today td {
 .ht-foot {
   color: var(--text-2);
 }
+
+/* 顶栏周期切换：‹ 周期 › */
+.cycle-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 1px 2px;
+}
+
+.cycle-step {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.cycle-step:hover:not(:disabled) {
+  background: var(--border);
+  color: var(--text-1);
+}
+
+.cycle-step:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.app-sub.past {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.chip.past-tag {
+  background: rgba(55, 138, 221, 0.12);
+  color: #1f5f9e;
+  cursor: default;
+}
+
+.past-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.past-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.past-total input {
+  width: 80px;
+  padding: 2px 6px;
+  border: 0.5px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.past-hint {
+  font-size: 10px;
+  opacity: 0.7;
+}
