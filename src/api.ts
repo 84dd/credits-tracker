@@ -216,6 +216,28 @@ export async function dataLocation(): Promise<string> {
   return invoke<string>('data_location');
 }
 
+/** 托盘菜单展示的统计（与窗口同一口径，由前端算好后推给 Rust 重建菜单） */
+export interface TrayStats {
+  remaining: number;
+  total: number;
+  todayUsed: number;
+  dailyTarget: number;
+  baseline: number;
+  catchUp: number;
+  behindDays: number;
+  behindCredits: number;
+  elapsed: number;
+  totalWorkdays: number;
+  cycleStart: string;
+  resetDate: string;
+  updatedAt: string;
+}
+
+export async function pushTrayStats(stats: TrayStats): Promise<void> {
+  if (!inDesktop()) return;
+  await invoke('tray_update', { stats });
+}
+
 /** 托盘菜单的“立即同步额度” */
 export async function onTraySync(handler: () => void): Promise<() => void> {
   if (!inDesktop()) return () => {};

@@ -24,6 +24,7 @@ import {
   notifyTest,
   onTraySync,
   onQuotaUpdated,
+  pushTrayStats,
   saveState,
   shortUid,
   type EnterpriseQuota,
@@ -48,6 +49,12 @@ import {
 
 const todayISO = () => {
   const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const prevDayISO = (iso: string) => {
+  const d = new Date(`${iso}T00:00:00`);
+  d.setDate(d.getDate() - 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
@@ -282,6 +289,10 @@ export default function App() {
   const [asOf, setAsOf] = useState(todayISO());
   /** 时钟 tick：每分钟刷新一次，驱动“应消耗”的当天实时折算 */
   const [nowTick, setNowTick] = useState(() => Date.now());
+  /** 最近一次成功同步数据的时间（用于托盘“更新 HH:MM”）；0 = 本次启动尚未同步 */
+  const [lastSyncAt, setLastSyncAt] = useState(0);
+  /** 上一次推给托盘的统计快照：内容没变就不重复重建菜单 */
+  const lastTrayPayloadRef = useRef('');
   const [showSettings, setShowSettings] = useState(false);
   /** 姓名/公司默认打码，点眼睛才显示；每次启动都回到打码状态 */
   const [reveal, setReveal] = useState(false);
@@ -343,6 +354,7 @@ export default function App() {
       const quota = await fetchEnterpriseQuota();
       const uid = list.find((a) => a.enterpriseId === quota.enterpriseId)?.uid;
       if (!uid) return false;
+      setLastSyncAt(Date.now());
       const accNow0 = stateRef.current?.accounts[uid];
       const cachedRows0 = accNow0?.requestCache ?? [];
       const coversCycle =
@@ -622,6 +634,56 @@ export default function App() {
   );
 
   const lines = useMemo(() => (account ? buildDailyLines(account.config) : []), [account]);
+
+  /**
+   * 推送给托盘菜单的统计：始终按「今天」的真实数据计算，与窗口同一口径
+   * （窗口里翻看历史日期时，托盘仍展示当前状态）。
+   * 每次同步、跨天或统计变化都刷新，内容没变就不重复重建菜单。
+   */
+  useEffect(() => {
+    if (!account) return;
+    const today = todayISO();
+    const anchor = latestAnchor(account, today);
+    if (!anchor) return;
+    const nowStats = calcAsOf(account.config, today, anchor.remaining, new Date());
+
+    // 今日消耗：优先用每日明细缓存；没有则用「昨日剩余 − 今日剩余」推
+    const history = account.history ?? {};
+    const dayUsed = history[today];
+    let todayUsed = dayUsed ?? 0;
+    if (dayUsed === undefined) {
+      const prevAnchor = latestAnchor(account, prevDayISO(today));
+      if (prevAnchor) todayUsed = Math.max(0, prevAnchor.remaining - anchor.remaining);
+    }
+
+    // 保留两位小数：避免分钟级实时折算让托盘菜单每分钟都重建
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    const payload = {
+      remaining: r2(anchor.remaining),
+      total: account.config.totalCredits,
+      todayUsed: r2(todayUsed),
+      dailyTarget: r2(nowStats.perWorkday + nowStats.catchUpPerDay),
+      baseline: r2(nowStats.perWorkday),
+      catchUp: r2(nowStats.catchUpPerDay),
+      behindDays: r2(nowStats.behindWorkdays),
+      behindCredits: r2(nowStats.behindCredits),
+      elapsed: nowStats.elapsedWorkdays,
+      totalWorkdays: nowStats.totalWorkdays,
+      cycleStart: account.config.periodStart,
+      resetDate: account.config.periodEnd,
+      updatedAt: lastSyncAt
+        ? new Date(lastSyncAt).toLocaleTimeString('zh-CN', {
+            hour12: false,
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '',
+    };
+    const key = JSON.stringify(payload);
+    if (key === lastTrayPayloadRef.current) return;
+    lastTrayPayloadRef.current = key;
+    void pushTrayStats(payload).catch(() => {});
+  }, [account, lastSyncAt]);
 
   const doSync = useCallback(async () => {
     setSyncState('loading');

@@ -92,10 +92,10 @@ pub(crate) fn spawn_cmd(program: &str) -> std::process::Command {
     std::process::Command::new(program)
 }
 
-/// 后台定时刷新企业额度：工作日 09:00–18:00 每 2 小时一次，推给界面与托盘
-
 /// 千分位数字：comma(8739.04, 2) = "8,739.04"
 fn comma(v: f64, dec: usize) -> String {
+    // 避免 -0.0 被格式化成 "-0.00"
+    let v = if v == 0.0 { 0.0 } else { v };
     let s = format!("{v:.dec$}");
     let (int_part, frac) = match s.split_once('.') {
         Some((a, b)) => (a.to_string(), Some(b)),
@@ -120,115 +120,94 @@ fn comma(v: f64, dec: usize) -> String {
     out
 }
 
-/// [start, end] 闭区间内的周一至周五天数
-fn count_workdays(s: chrono::NaiveDate, e: chrono::NaiveDate) -> usize {
-    use chrono::Datelike;
-    let mut n = 0;
-    let mut d = s;
-    while d <= e {
-        if d.weekday().number_from_monday() <= 5 {
-            n += 1;
-        }
-        d += chrono::Duration::days(1);
-    }
-    n
+/// 托盘菜单统计：由界面按与窗口一致的口径算好后推过来，
+/// 避免托盘自己另算一套导致与界面数据不一致或滞后。
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayStats {
+    pub remaining: f64,
+    pub total: f64,
+    pub today_used: f64,
+    pub daily_target: f64,
+    pub baseline: f64,
+    pub catch_up: f64,
+    /// 正数=落后，负数=超前
+    pub behind_days: f64,
+    pub behind_credits: f64,
+    pub elapsed: usize,
+    pub total_workdays: usize,
+    pub cycle_start: String,
+    pub reset_date: String,
+    /// 最近一次数据同步时间（HH:MM）；未同步时为空
+    pub updated_at: String,
 }
 
-/// 用最新数据重建托盘菜单：额度 / 今日进度 / 落后 / 周期 / 模型分布
-fn update_tray_stats(app: &tauri::AppHandle, quota: &enterprise::EnterpriseQuota) {
-    let now = chrono::Local::now();
-    let today = now.date_naive();
-    let Ok(cs) = chrono::NaiveDate::parse_from_str(&quota.cycle_start, "%Y-%m-%d") else {
-        return;
-    };
-    let Ok(rd) = chrono::NaiveDate::parse_from_str(&quota.reset_date, "%Y-%m-%d") else {
-        return;
-    };
+fn short_md(date: &str) -> &str {
+    date.get(5..).unwrap_or(date)
+}
 
-    let total_wd = if rd > cs { count_workdays(cs, rd - chrono::Duration::days(1)) } else { 0 };
-    let eff_end = today.min(rd - chrono::Duration::days(1));
-    let elapsed = if today >= cs { count_workdays(cs, eff_end) } else { 0 };
-    let remaining_wd = total_wd.saturating_sub(elapsed);
+/// 托盘菜单的六行文案（纯函数，便于单测）
+fn tray_lines(s: &TrayStats) -> [String; 6] {
+    let pct = if s.total > 0.0 { s.remaining / s.total * 100.0 } else { 0.0 };
+    let ahead = s.behind_credits < 0.0;
+    let cs_short = short_md(&s.cycle_start);
+    let rd_short = short_md(&s.reset_date);
+    let updated = if s.updated_at.is_empty() { "—" } else { s.updated_at.as_str() };
+    [
+        format!("剩余 {} / {} 分（{:.0}%）", comma(s.remaining, 2), comma(s.total, 0), pct),
+        format!("今日 {} / 目标 {} 分", comma(s.today_used, 2), comma(s.daily_target, 2)),
+        format!("基准 {} + 追平 {}", comma(s.baseline, 2), comma(s.catch_up, 2)),
+        if ahead {
+            format!("超前 {:.2} 天（{} 分）", -s.behind_days, comma(-s.behind_credits, 2))
+        } else {
+            format!("落后 {:.2} 天（{} 分）", s.behind_days, comma(s.behind_credits, 2))
+        },
+        format!("周期 {cs_short} ~ {rd_short}（{}/{} 天）", s.elapsed, s.total_workdays),
+        format!("更新 {updated}"),
+    ]
+}
 
-    let baseline = if total_wd > 0 { quota.total / total_wd as f64 } else { 0.0 };
-    let should = baseline * elapsed as f64;
-    let behind = should - quota.used;
-    let behind_days = if baseline > 0.0 { behind / baseline } else { 0.0 };
-    let catch_up = if remaining_wd > 0 { behind.max(0.0) / remaining_wd as f64 } else { 0.0 };
-    let daily_target = baseline + catch_up;
+/// 用给定统计重建托盘菜单：额度 / 今日进度 / 落后 / 周期 / 更新时间
+fn render_tray_menu(
+    app: &tauri::AppHandle,
+    s: &TrayStats,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let lines = tray_lines(s);
+    let l1 = MenuItemBuilder::with_id("st-quota", &lines[0]).build(app)?;
+    let l2 = MenuItemBuilder::with_id("st-today", &lines[1]).build(app)?;
+    let l3 = MenuItemBuilder::with_id("st-base", &lines[2]).build(app)?;
+    let l4 = MenuItemBuilder::with_id("st-behind", &lines[3]).build(app)?;
+    let l5 = MenuItemBuilder::with_id("st-cycle", &lines[4]).build(app)?;
+    let l6 = MenuItemBuilder::with_id("st-time", &lines[5]).build(app)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let show = MenuItemBuilder::with_id("show", "显示界面").build(app)?;
+    let sync = MenuItemBuilder::with_id("sync", "立即同步额度").build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
 
-    let mut today_used = 0.0;
-    let today_str = today.format("%Y-%m-%d").to_string();
-    if let Ok(rows) = enterprise::fetch_daily_usage(&today_str, &today_str) {
-        today_used = rows.iter().map(|r| r.credit).sum();
-    }
+    MenuBuilder::new(app)
+        .item(&show)
+        .item(&sep1)
+        .item(&l1)
+        .item(&l2)
+        .item(&l3)
+        .item(&l4)
+        .item(&l5)
+        .item(&l6)
+        .item(&sep2)
+        .item(&sync)
+        .item(&quit)
+        .build()
+}
 
-    let pct = if quota.total > 0.0 { quota.remaining / quota.total * 100.0 } else { 0.0 };
-    let ahead = behind < 0.0;
-    let cs_short = &quota.cycle_start[5..];
-    let rd_short = &quota.reset_date[5..];
-
-    let menu_result = (|| -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-        let l1 = MenuItemBuilder::with_id(
-            "st-quota",
-            format!("剩余 {} / {} 分（{:.0}%）", comma(quota.remaining, 2), comma(quota.total, 0), pct),
-        )
-        .build(app)?;
-        let l2 = MenuItemBuilder::with_id(
-            "st-today",
-            format!("今日 {} / 目标 {} 分", comma(today_used, 2), comma(daily_target, 2)),
-        )
-        .build(app)?;
-        let l3 = MenuItemBuilder::with_id(
-            "st-base",
-            format!("基准 {} + 追平 {}", comma(baseline, 2), comma(catch_up, 2)),
-        )
-        .build(app)?;
-        let l4 = MenuItemBuilder::with_id(
-            "st-behind",
-            if ahead {
-                format!("超前 {:.2} 天（{} 分）", -behind_days, comma(-behind, 2))
-            } else {
-                format!("落后 {:.2} 天（{} 分）", behind_days, comma(behind, 2))
-            },
-        )
-        .build(app)?;
-        let l5 = MenuItemBuilder::with_id(
-            "st-cycle",
-            format!("周期 {cs_short} ~ {rd_short}（{elapsed}/{total_wd} 天）"),
-        )
-        .build(app)?;
-        let l6 = MenuItemBuilder::with_id(
-            "st-time",
-            format!("更新 {}", now.format("%H:%M")),
-        )
-        .build(app)?;
-        let sep1 = PredefinedMenuItem::separator(app)?;
-        let sep2 = PredefinedMenuItem::separator(app)?;
-        let show = MenuItemBuilder::with_id("show", "显示界面").build(app)?;
-        let sync = MenuItemBuilder::with_id("sync", "立即同步额度").build(app)?;
-        let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
-
-        MenuBuilder::new(app)
-            .item(&show)
-            .item(&sep1)
-            .item(&l1)
-            .item(&l2)
-            .item(&l3)
-            .item(&l4)
-            .item(&l5)
-            .item(&l6)
-            .item(&sep2)
-            .item(&sync)
-            .item(&quit)
-            .build()
-    })();
-    let Ok(menu) = menu_result else {
-        return;
-    };
+/// 界面每次同步或统计变化后调用：重建托盘菜单，保证托盘与窗口数据一致
+#[tauri::command]
+fn tray_update(app: tauri::AppHandle, stats: TrayStats) -> Result<(), String> {
+    let menu = render_tray_menu(&app, &stats).map_err(|e| e.to_string())?;
     if let Some(tray) = app.tray_by_id("main") {
-        let _ = tray.set_menu(Some(menu));
+        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
     }
+    Ok(())
 }
 
 /// 自动同步窗口：工作日（周一至周五）的 09:00–18:00，每 2 小时一次。
@@ -249,7 +228,6 @@ fn spawn_quota_refresher(app: tauri::AppHandle) {
         // 启动时先刷一次，保证托盘数据新鲜（仅此一次，不占周期额度）
         if let Ok(quota) = enterprise::fetch_enterprise_quota() {
             let _ = app.emit("quota://updated", &quota);
-            update_tray_stats(&app, &quota);
         }
         let mut last = std::time::Instant::now();
         // 每 10 分钟醒一次看时间；在窗口内且距上次同步 ≥ 2 小时才真正拉接口
@@ -263,7 +241,6 @@ fn spawn_quota_refresher(app: tauri::AppHandle) {
             }
             if let Ok(quota) = enterprise::fetch_enterprise_quota() {
                 let _ = app.emit("quota://updated", &quota);
-                update_tray_stats(&app, &quota);
             }
             last = std::time::Instant::now();
         }
@@ -352,6 +329,7 @@ pub fn run() {
             fetch_request_usage,
             fetch_account_profile,
             notify_test,
+            tray_update,
             store::load_state,
             store::save_state,
             store::data_location,
@@ -359,4 +337,79 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> TrayStats {
+        TrayStats {
+            remaining: 12000.0,
+            total: 12000.0,
+            today_used: 0.0,
+            daily_target: 600.0,
+            baseline: 571.43,
+            catch_up: 28.57,
+            behind_days: 1.0,
+            behind_credits: 571.43,
+            elapsed: 1,
+            total_workdays: 21,
+            cycle_start: "2026-12-19".to_string(),
+            reset_date: "2027-01-19".to_string(),
+            updated_at: "09:09".to_string(),
+        }
+    }
+
+    #[test]
+    fn tray_lines_formats_all_rows() {
+        let lines = tray_lines(&sample());
+        assert_eq!(lines[0], "剩余 12,000.00 / 12,000 分（100%）");
+        assert_eq!(lines[1], "今日 0.00 / 目标 600.00 分");
+        assert_eq!(lines[2], "基准 571.43 + 追平 28.57");
+        assert_eq!(lines[3], "落后 1.00 天（571.43 分）");
+        assert_eq!(lines[4], "周期 12-19 ~ 01-19（1/21 天）");
+        assert_eq!(lines[5], "更新 09:09");
+    }
+
+    #[test]
+    fn tray_stats_deserializes_frontend_payload() {
+        // 与前端 pushTrayStats 的字段形状一致（camelCase）
+        let json = r#"{
+            "remaining": 11920.14,
+            "total": 12000,
+            "todayUsed": 79.86,
+            "dailyTarget": 571.75,
+            "baseline": 571.43,
+            "catchUp": 0.32,
+            "behindDays": 0.01,
+            "behindCredits": 0.32,
+            "elapsed": 1,
+            "totalWorkdays": 21,
+            "cycleStart": "2026-12-19",
+            "resetDate": "2027-01-19",
+            "updatedAt": "10:35"
+        }"#;
+        let s: TrayStats = serde_json::from_str(json).unwrap();
+        assert_eq!(s.remaining, 11920.14);
+        assert_eq!(s.today_used, 79.86);
+        assert_eq!(s.total_workdays, 21);
+        assert_eq!(s.updated_at, "10:35");
+        let lines = tray_lines(&s);
+        assert_eq!(lines[1], "今日 79.86 / 目标 571.75 分");
+        assert_eq!(lines[3], "落后 0.01 天（0.32 分）");
+    }
+
+    #[test]
+    fn tray_lines_ahead_and_negative_zero() {
+        let mut s = sample();
+        s.behind_days = -0.5;
+        s.behind_credits = -285.7;
+        s.today_used = -0.0;
+        s.remaining = 0.0;
+        let lines = tray_lines(&s);
+        assert_eq!(lines[1], "今日 0.00 / 目标 600.00 分");
+        assert_eq!(lines[3], "超前 0.50 天（285.70 分）");
+        assert!(lines[0].contains("0.00 / 12,000 分（0%）"));
+    }
 }
