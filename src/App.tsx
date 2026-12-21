@@ -304,6 +304,8 @@ export default function App() {
   const [asOf, setAsOf] = useState(todayISO());
   /** 正在查看的历史周期（按 periodStart 匹配）；null = 当前周期 */
   const [viewCycle, setViewCycle] = useState<string | null>(null);
+  /** 周期选择菜单是否展开 */
+  const [cycleMenuOpen, setCycleMenuOpen] = useState(false);
   /** 时钟 tick：每分钟刷新一次，驱动“应消耗”的当天实时折算 */
   const [nowTick, setNowTick] = useState(() => Date.now());
   /** 最近一次成功同步数据的时间（用于托盘“更新 HH:MM”）；0 = 本次启动尚未同步 */
@@ -899,19 +901,35 @@ export default function App() {
   const currentAnchor = latestAnchorIn(effAnchors, asOf);
   const hasAnchor = !!currentAnchor;
 
-  /** 可选周期列表：历史归档（含估算）+ 当前周期，按时间升序 */
+  /** 可选周期列表：历史归档（含估算）+ 当前周期，按时间倒序（最近的在最上面） */
   const cycleOptions = (() => {
-    const list: Array<{ start: string; end: string; past: boolean }> = [];
+    const list: Array<{
+      start: string;
+      end: string;
+      past: boolean;
+      estimated: boolean;
+      current: boolean;
+    }> = [];
     for (const c of cycles) {
-      list.push({ start: c.config.periodStart, end: c.config.periodEnd, past: true });
+      list.push({
+        start: c.config.periodStart,
+        end: c.config.periodEnd,
+        past: true,
+        estimated: !!c.estimatedTotal,
+        current: false,
+      });
     }
     list.push({
       start: account.config.periodStart,
       end: account.config.periodEnd,
       past: false,
+      estimated: false,
+      current: true,
     });
-    return list.sort((a, b) => a.start.localeCompare(b.start));
+    return list.sort((a, b) => b.start.localeCompare(a.start));
   })();
+  /** 当前正在查看的周期起点 */
+  const activeCycleStart = effConfig?.periodStart ?? account.config.periodStart;
 
   /** 切换查看的周期：历史周期自动把计算日期落到该周期最后一天 */
   const switchCycle = (start: string | null) => {
@@ -942,12 +960,10 @@ export default function App() {
       ),
     });
   };
-  /** 计算日期步进：±1 天，夹在周期范围内 */
+  /** 计算日期步进：±1 天，夹在周期范围内（用本地日期，避免 toISOString 跨时区少一天） */
   const stepDate = (days: number) => {
     if (!effConfig) return;
-    const d = new Date(`${asOf}T00:00:00`);
-    d.setDate(d.getDate() + days);
-    const next = d.toISOString().slice(0, 10);
+    const next = addDays(asOf, days);
     if (next >= effConfig.periodStart && next <= effConfig.periodEnd) {
       setAsOf(next);
     }
@@ -1013,41 +1029,56 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-left">
           <span className="app-title">积分追踪</span>
-          <span className="cycle-nav" role="group" aria-label="切换周期">
+          <div className="cycle-nav" role="group" aria-label="切换周期">
             <button
-              className="cycle-step"
-              aria-label="上一周期"
-              title="上一周期"
-              disabled={(() => {
-                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
-                return i <= 0;
-              })()}
-              onClick={() => {
-                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
-                if (i > 0) switchCycle(cycleOptions[i - 1].start);
-              }}
+              className={`cycle-btn${viewingPast ? ' past' : ''}`}
+              aria-haspopup="listbox"
+              aria-expanded={cycleMenuOpen}
+              title="切换周期"
+              onClick={() => setCycleMenuOpen((v) => !v)}
             >
-              ‹
+              <span className="cycle-btn-text">
+                {effConfig?.periodStart} – {effConfig?.periodEnd}
+              </span>
+              <span className={`cycle-caret${cycleMenuOpen ? ' open' : ''}`}>▾</span>
             </button>
-            <span className={`app-sub${viewingPast ? ' past' : ''}`}>
-              {effConfig?.periodStart} – {effConfig?.periodEnd}
-            </span>
-            <button
-              className="cycle-step"
-              aria-label="下一周期"
-              title="下一周期"
-              disabled={(() => {
-                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
-                return i < 0 || i >= cycleOptions.length - 1;
-              })()}
-              onClick={() => {
-                const i = cycleOptions.findIndex((c) => c.start === (effConfig?.periodStart ?? ''));
-                if (i >= 0 && i < cycleOptions.length - 1) switchCycle(cycleOptions[i + 1].start);
-              }}
-            >
-              ›
-            </button>
-          </span>
+            {cycleMenuOpen && (
+              <>
+                <div className="cycle-menu-backdrop" onClick={() => setCycleMenuOpen(false)} />
+                <div className="cycle-menu" role="listbox" aria-label="选择周期">
+                  {cycleOptions.map((c) => {
+                    const active = c.start === activeCycleStart;
+                    return (
+                      <button
+                        key={c.start}
+                        role="option"
+                        aria-selected={active}
+                        className={`cycle-item${active ? ' active' : ''}`}
+                        onClick={() => {
+                          setCycleMenuOpen(false);
+                          switchCycle(c.start);
+                        }}
+                      >
+                        <span className="cycle-item-range">
+                          {c.start} – {c.end}
+                        </span>
+                        <span className="cycle-item-tags">
+                          {c.current ? (
+                            <span className="cycle-tag now">当前</span>
+                          ) : c.estimated ? (
+                            <span className="cycle-tag est">估算</span>
+                          ) : (
+                            <span className="cycle-tag past">历史</span>
+                          )}
+                        </span>
+                        {active && <span className="cycle-item-check">✓</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
           {viewingPast && <span className="chip past-tag">历史周期</span>}
           {hasAnchor ? (
             <span
@@ -1339,6 +1370,7 @@ export default function App() {
           onSelectDate={setFocusDate}
           selectedDate={focusDate}
           asOf={stats.effectiveDate}
+          today={todayISO()}
           past={viewingPast}
           ended={viewingPast}
           onExport={() => void doExport()}

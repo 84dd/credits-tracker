@@ -19,6 +19,8 @@ interface Props {
   /** 追平节奏下的每日目标 = 基准 + 追平 */
   dailyTarget: number;
   asOf: ISODate;
+  /** 真实今天（YYYY-MM-DD）；只有计算日期就是今天时才标「今天」 */
+  today?: string;
   /** 查看的是历史周期：不标记「今天」（避免把周期最后一天误标成今天） */
   past?: boolean;
   /** 周期已结束：最后一天不再显示「待消耗」，按实际数据展示 */
@@ -75,6 +77,7 @@ export default function CalendarBoard({
   total,
   dailyTarget,
   asOf,
+  today: realToday,
   past = false,
   ended = false,
   onSelectDate,
@@ -182,7 +185,8 @@ export default function CalendarBoard({
                   const date = `${month}-${String(day).padStart(2, '0')}`;
                   const line = byDate.get(date);
                   const anchor = byAnchor.get(date);
-                  const isToday = !past && date === asOf;
+                  const isToday =
+                    !past && date === asOf && (!realToday || realToday === asOf);
 
                   if (!line) {
                     return (

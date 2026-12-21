@@ -2195,40 +2195,139 @@ tr.today td {
   color: var(--text-2);
 }
 
-/* 顶栏周期切换：‹ 周期 › */
+/* 顶栏周期选择器：按钮 + 下拉列表（可直达任意周期） */
 .cycle-nav {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  background: var(--surface-2);
-  border-radius: 6px;
-  padding: 1px 2px;
 }
 
-.cycle-step {
+.cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: none;
-  background: transparent;
+  background: var(--surface-2);
   color: var(--text-2);
-  font-size: 14px;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.cycle-step:hover:not(:disabled) {
+.cycle-btn:hover {
   background: var(--border);
   color: var(--text-1);
 }
 
-.cycle-step:disabled {
-  opacity: 0.25;
-  cursor: default;
-}
-
-.app-sub.past {
+.cycle-btn.past {
   color: var(--accent);
   font-weight: 500;
+  background: rgba(55, 138, 221, 0.1);
+}
+
+.cycle-btn.past:hover {
+  background: rgba(55, 138, 221, 0.16);
+}
+
+.cycle-caret {
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+
+.cycle-caret.open {
+  transform: rotate(180deg);
+}
+
+.cycle-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+}
+
+.cycle-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 230px;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 0.5px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  padding: 5px;
+  animation: pop-in 0.14s ease;
+}
+
+.cycle-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.cycle-item:hover {
+  background: var(--surface-2);
+}
+
+.cycle-item.active {
+  background: rgba(55, 138, 221, 0.1);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.cycle-item-range {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.cycle-item-tags {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.cycle-tag {
+  font-size: 9px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 100px;
+  white-space: nowrap;
+}
+
+.cycle-tag.now {
+  color: #166b50;
+  background: rgba(29, 158, 117, 0.13);
+}
+
+.cycle-tag.past {
+  color: #1f5f9e;
+  background: rgba(55, 138, 221, 0.12);
+}
+
+.cycle-tag.est {
+  color: #854f0b;
+  background: rgba(133, 79, 11, 0.12);
+}
+
+.cycle-item-check {
+  color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .chip.past-tag {
