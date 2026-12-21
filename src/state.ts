@@ -143,14 +143,15 @@ export function archiveCycle(
 
 /**
  * 用逐日历史补齐历史周期：从当前周期往前，逐月重建能覆盖到的周期。
- * 只在逐日历史覆盖到该周期起点时才重建（避免半截周期误导）；
+ * 只要该周期内有任意一天的历史记录就重建（早期数据可能从月中开始，
+ * 例如 8-27 才开始有记录 → 08-27 ~ 09-19 这个周期也要能看）；
  * 已经归档过的周期保留原样。返回新的归档列表（无变化时返回原引用）。
  */
 export function backfillCycles(
   config: CycleConfig,
   history: Record<string, number> | undefined,
   cycles: CycleSnapshot[] | undefined,
-  max = 12,
+  max = 24,
 ): CycleSnapshot[] {
   if (!history) return cycles ?? [];
   const days = Object.keys(history).filter((d) => history[d] !== undefined);
@@ -161,8 +162,11 @@ export function backfillCycles(
   let end = config.periodStart;
   for (let i = 0; i < max; i += 1) {
     const start = addMonths(end, -1);
-    if (start < earliest) break;
-    if (!list.some((c) => c.config.periodStart === start)) {
+    // 周期整体早于最早一天的历史记录 → 再往前都不会有数据
+    if (end <= earliest) break;
+    // 该周期内任意一天有记录就重建（早期数据可能从月中开始，如 8-27）
+    const hasAny = days.some((d) => d >= start && d < end);
+    if (hasAny && !list.some((c) => c.config.periodStart === start)) {
       list.push(
         snapshotFromHistory(
           // 旧周期的总额度没有存档，先按当前额度估算（可在界面上改）
@@ -173,6 +177,7 @@ export function backfillCycles(
       added = true;
     }
     end = start;
+    if (start <= earliest) break;
   }
   if (!added) return cycles ?? list;
   return list.sort((a, b) => compareDate(a.config.periodStart, b.config.periodStart)).slice(-24);

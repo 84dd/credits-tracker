@@ -209,9 +209,41 @@ describe('历史周期归档', () => {
     expect(again).toHaveLength(1);
   });
 
-  it('历史覆盖不到完整周期时不回填', () => {
-    const history = { '2026-12-10': 10 };
+  it('历史只有当前周期内的数据时不回填上一周期', () => {
+    const history = { '2026-12-20': 10, '2026-12-21': 20 };
     expect(backfillCycles(cycle, history, undefined)).toHaveLength(0);
+  });
+
+  it('中间有空周期时跳过该周期，继续往前找有数据的周期', () => {
+    const history = { '2026-08-27': 100, '2026-12-20': 10 };
+    const cycles = backfillCycles(cycle, history, undefined);
+    // 11-19 / 10-19 / 09-19 周期都没有记录，只有 08-19 周期有
+    expect(cycles.map((c) => c.config.periodStart)).toEqual(['2026-08-19']);
+  });
+
+  it('早期数据从月中开始时，该周期也回填（如 8-27 起有记录）', () => {
+    // 当前周期 12-19 起，历史从 08-27 开始（落在 08-19 ~ 09-19 周期中段）
+    const history = {
+      '2026-08-27': 100,
+      '2026-09-10': 200,
+      '2026-10-05': 30,
+      '2026-10-20': 50,
+      '2026-11-20': 60,
+      '2026-12-20': 10,
+    };
+    const cycles = backfillCycles(cycle, history, undefined);
+    expect(cycles.map((c) => c.config.periodStart)).toEqual([
+      '2026-08-19',
+      '2026-09-19',
+      '2026-10-19',
+      '2026-11-19',
+    ]);
+    // 8-19 ~ 8-26 没有记录 → 累计 0，剩余 = 总额度
+    const aug = cycles[0];
+    expect(aug.anchors[0].date).toBe('2026-08-19');
+    expect(aug.anchors[0].remaining).toBe(aug.config.totalCredits);
+    const idx = aug.anchors.findIndex((a) => a.date === '2026-08-27');
+    expect(aug.anchors[idx].remaining).toBe(aug.config.totalCredits - 100);
   });
 
   it('修正历史周期总额度：估算快照按新额度重算', () => {
