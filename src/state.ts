@@ -33,7 +33,7 @@ export interface CycleSnapshot {
 
 /**
  * 已确认的历史周期总额度（用户按当时的套餐口径提供）。
- * 旧周期接口拿不到额度，这里作为默认值；用户仍可在界面上改。
+ * 旧周期接口拿不到额度，这里作为固定值；历史数据只读，界面上不可修改。
  */
 export const KNOWN_CYCLE_TOTALS: Record<string, number> = {
   '2026-08-19': 4000,
@@ -197,28 +197,6 @@ export function backfillCycles(
   }
   if (!added) return cycles ?? list;
   return list.sort((a, b) => compareDate(a.config.periodStart, b.config.periodStart)).slice(-24);
-}
-
-/** 修改归档周期的总额度；由历史重建的快照会按新额度重算剩余曲线 */
-export function updateArchivedTotal(
-  cycles: CycleSnapshot[] | undefined,
-  periodStart: string,
-  total: number,
-  history: Record<string, number> | undefined,
-): CycleSnapshot[] {
-  return (cycles ?? []).map((c) => {
-    if (c.config.periodStart !== periodStart) return c;
-    const config = { ...c.config, totalCredits: total };
-    if (c.estimatedTotal) {
-      // 保持重建标记：用户改完额度后仍可按新额度重算剩余曲线
-      return {
-        ...snapshotFromHistory(config, history ?? {}, true),
-        archivedAt: c.archivedAt,
-        totalKnown: true,
-      };
-    }
-    return { ...c, config, totalKnown: true };
-  });
 }
 
 /** 把已确认的历史额度应用到归档周期（启动 / 同步时自动校准，幂等） */

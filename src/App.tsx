@@ -43,7 +43,6 @@ import {
   newAnchor,
   rollCycle,
   toCsv,
-  updateArchivedTotal,
   upsertAnchor,
   type AccountState,
   type Anchor,
@@ -909,6 +908,8 @@ export default function App() {
     const list: Array<{
       start: string;
       end: string;
+      total: number;
+      known: boolean;
       past: boolean;
       estimated: boolean;
       current: boolean;
@@ -917,6 +918,8 @@ export default function App() {
       list.push({
         start: c.config.periodStart,
         end: c.config.periodEnd,
+        total: c.config.totalCredits,
+        known: !!c.totalKnown,
         past: true,
         estimated: !!c.estimatedTotal && !c.totalKnown,
         current: false,
@@ -925,6 +928,8 @@ export default function App() {
     list.push({
       start: account.config.periodStart,
       end: account.config.periodEnd,
+      total: account.config.totalCredits,
+      known: true,
       past: false,
       estimated: false,
       current: true,
@@ -951,18 +956,6 @@ export default function App() {
     setSelectedModel(null);
   };
 
-  /** 修正历史周期（估算）的总额度：按逐日历史重算剩余曲线 */
-  const patchPastTotal = (total: number) => {
-    if (!viewSnap || !Number.isFinite(total)) return;
-    patchAccount({
-      cycles: updateArchivedTotal(
-        account.cycles,
-        viewSnap.config.periodStart,
-        total,
-        account.history,
-      ),
-    });
-  };
   /** 计算日期步进：±1 天，夹在周期范围内（用本地日期，避免 toISOString 跨时区少一天） */
   const stepDate = (days: number) => {
     if (!effConfig) return;
@@ -1064,6 +1057,10 @@ export default function App() {
                       >
                         <span className="cycle-item-range">
                           {c.start} – {c.end}
+                        </span>
+                        <span className="cycle-item-total">
+                          {c.known ? '' : '≈ '}
+                          {fmt(c.total, 0)} 分
                         </span>
                         <span className="cycle-item-tags">
                           {c.current ? (
@@ -1221,19 +1218,11 @@ export default function App() {
                   : '（由每日消耗记录重建；该周期总额度没有存档，暂按当前周期额度估算）'
                 : '（已归档快照）'}
             </span>
-            {viewSnap.estimatedTotal && (
-              <label className="past-total">
-                总额度
-                <input
-                  type="number"
-                  value={viewSnap.config.totalCredits}
-                  onChange={(e) => patchPastTotal(Number(e.target.value))}
-                />
-                分
-              </label>
-            )}
+            <span className="past-total">
+              总额度 <b>{fmt(viewSnap.config.totalCredits, 0)} 分</b>
+            </span>
             {viewSnap.estimatedTotal && !viewSnap.totalKnown && (
-              <span className="past-hint">按当前周期额度估算，可改</span>
+              <span className="past-hint">按当前周期额度估算</span>
             )}
             {viewSnap.estimatedTotal &&
               (() => {
@@ -1243,7 +1232,7 @@ export default function App() {
                   <span className="past-hint warn-text">
                     {viewSnap.totalKnown
                       ? `该周期累计已超总额度 ${fmt(-last.remaining)} 分`
-                      : `该周期累计已超估算额度 ${fmt(-last.remaining)} 分，请调整总额度`}
+                      : `该周期累计已超估算额度 ${fmt(-last.remaining)} 分`}
                   </span>
                 );
               })()}

@@ -14,7 +14,6 @@ import {
   rollCycle,
   snapshotFromHistory,
   toCsv,
-  updateArchivedTotal,
   upsertAnchor,
   type AppState,
 } from '../src/state';
@@ -248,13 +247,6 @@ describe('历史周期归档', () => {
     expect(aug.anchors[idx].remaining).toBe(aug.config.totalCredits - 100);
   });
 
-  it('修正历史周期总额度：估算快照按新额度重算', () => {
-    const cycles = backfillCycles(cycle, { '2026-11-19': 100 }, undefined);
-    const updated = updateArchivedTotal(cycles, '2026-11-19', 20000, { '2026-11-19': 100 });
-    expect(updated[0].config.totalCredits).toBe(20000);
-    expect(updated[0].anchors[0].remaining).toBe(19900);
-    expect(updated[0].estimatedTotal).toBe(true);
-  });
 });
 
 describe('已确认的历史周期总额度', () => {

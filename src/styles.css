@@ -2345,19 +2345,22 @@ tr.today td {
 
 .past-total {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 4px;
   font-size: 11px;
 }
 
-.past-total input {
-  width: 80px;
-  padding: 2px 6px;
-  border: 0.5px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--surface);
-  font-size: 11px;
+.past-total b {
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* 周期下拉里每行的总额度 */
+.cycle-item-total {
+  font-size: 10px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .past-hint {
