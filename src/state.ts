@@ -25,9 +25,22 @@ export interface CycleSnapshot {
   anchors: Anchor[];
   /** 归档时间（0 = 按历史用量估算补出来的） */
   archivedAt: number;
-  /** 周期总额度没有存档，按默认额度估算 */
+  /** 锚点曲线由逐日历史重建（不是当时的实时快照） */
   estimatedTotal?: boolean;
+  /** 总额度是确认过的值（用户提供 / 已知口径），不是按当前额度估算的 */
+  totalKnown?: boolean;
 }
+
+/**
+ * 已确认的历史周期总额度（用户按当时的套餐口径提供）。
+ * 旧周期接口拿不到额度，这里作为默认值；用户仍可在界面上改。
+ */
+export const KNOWN_CYCLE_TOTALS: Record<string, number> = {
+  '2026-08-19': 4000,
+  '2026-09-19': 4000,
+  '2026-10-19': 10000,
+  '2026-11-19': 12000,
+};
 
 export interface AccountState {
   uid: string;
@@ -107,10 +120,11 @@ export function rollCycle(
   return { config: next, rolled };
 }
 
-/** 用逐日历史给某周期重建锚点快照（额度未知时按默认额度估算） */
+/** 用逐日历史给某周期重建锚点快照（totalKnown=false 时额度为估算值） */
 export function snapshotFromHistory(
   config: CycleConfig,
   history: Record<string, number>,
+  totalKnown = false,
 ): CycleSnapshot {
   const anchors: Anchor[] = [];
   let cum = 0;
@@ -127,7 +141,7 @@ export function snapshotFromHistory(
     });
     cur = addDays(cur, 1);
   }
-  return { config, anchors, archivedAt: 0, estimatedTotal: true };
+  return { config, anchors, archivedAt: 0, estimatedTotal: true, totalKnown };
 }
 
 /** 归档一个周期：同一 periodStart 只保留一份（真实归档优先于估算） */
@@ -167,11 +181,13 @@ export function backfillCycles(
     // 该周期内任意一天有记录就重建（早期数据可能从月中开始，如 8-27）
     const hasAny = days.some((d) => d >= start && d < end);
     if (hasAny && !list.some((c) => c.config.periodStart === start)) {
+      const known = KNOWN_CYCLE_TOTALS[start];
       list.push(
         snapshotFromHistory(
-          // 旧周期的总额度没有存档，先按当前额度估算（可在界面上改）
-          { ...config, periodStart: start, periodEnd: end },
+          // 已确认的历史额度优先；没有存档的周期先按当前额度估算（可在界面上改）
+          { ...config, periodStart: start, periodEnd: end, totalCredits: known ?? config.totalCredits },
           history,
+          known !== undefined,
         ),
       );
       added = true;
@@ -183,7 +199,7 @@ export function backfillCycles(
   return list.sort((a, b) => compareDate(a.config.periodStart, b.config.periodStart)).slice(-24);
 }
 
-/** 修改归档周期的总额度；估算快照会按逐日历史重算剩余曲线 */
+/** 修改归档周期的总额度；由历史重建的快照会按新额度重算剩余曲线 */
 export function updateArchivedTotal(
   cycles: CycleSnapshot[] | undefined,
   periodStart: string,
@@ -194,11 +210,36 @@ export function updateArchivedTotal(
     if (c.config.periodStart !== periodStart) return c;
     const config = { ...c.config, totalCredits: total };
     if (c.estimatedTotal) {
-      // 保持估算标记：用户改完额度后仍可按新额度重算剩余曲线
-      return { ...snapshotFromHistory(config, history ?? {}), archivedAt: c.archivedAt };
+      // 保持重建标记：用户改完额度后仍可按新额度重算剩余曲线
+      return {
+        ...snapshotFromHistory(config, history ?? {}, true),
+        archivedAt: c.archivedAt,
+        totalKnown: true,
+      };
     }
-    return { ...c, config };
+    return { ...c, config, totalKnown: true };
   });
+}
+
+/** 把已确认的历史额度应用到归档周期（启动 / 同步时自动校准，幂等） */
+export function applyKnownCycleTotals(
+  cycles: CycleSnapshot[] | undefined,
+  history: Record<string, number> | undefined,
+): CycleSnapshot[] | undefined {
+  if (!cycles || cycles.length === 0) return cycles;
+  let changed = false;
+  const next = cycles.map((c) => {
+    const known = KNOWN_CYCLE_TOTALS[c.config.periodStart];
+    if (known === undefined) return c;
+    if (c.config.totalCredits === known && c.totalKnown) return c;
+    changed = true;
+    const config = { ...c.config, totalCredits: known };
+    if (c.estimatedTotal) {
+      return { ...snapshotFromHistory(config, history ?? {}, true), archivedAt: c.archivedAt, totalKnown: true };
+    }
+    return { ...c, config, totalKnown: true };
+  });
+  return changed ? next : cycles;
 }
 
 /** 取指定日期当天或之前最近的一条快照 */

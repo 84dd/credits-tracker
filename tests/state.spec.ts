@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMonths,
+  applyKnownCycleTotals,
   archiveCycle,
   backfillCycles,
+  KNOWN_CYCLE_TOTALS,
   defaultAccount,
   groupUsage,
   latestAnchor,
@@ -252,5 +254,49 @@ describe('历史周期归档', () => {
     expect(updated[0].config.totalCredits).toBe(20000);
     expect(updated[0].anchors[0].remaining).toBe(19900);
     expect(updated[0].estimatedTotal).toBe(true);
+  });
+});
+
+describe('已确认的历史周期总额度', () => {
+  it('KNOWN_CYCLE_TOTALS 覆盖 8~11 月四个周期', () => {
+    expect(KNOWN_CYCLE_TOTALS['2026-08-19']).toBe(4000);
+    expect(KNOWN_CYCLE_TOTALS['2026-09-19']).toBe(4000);
+    expect(KNOWN_CYCLE_TOTALS['2026-10-19']).toBe(10000);
+    expect(KNOWN_CYCLE_TOTALS['2026-11-19']).toBe(12000);
+  });
+
+  it('回填时已确认的周期直接用确认额度并标记 totalKnown', () => {
+    const history = {
+      '2026-08-27': 100,
+      '2026-10-20': 50,
+      '2026-11-20': 60,
+      '2026-12-20': 10,
+    };
+    const cycles = backfillCycles({ ...baseConfig, periodStart: '2026-12-19', periodEnd: '2027-01-19', totalCredits: 12000 }, history, undefined);
+    const aug = cycles.find((c) => c.config.periodStart === '2026-08-19')!;
+    expect(aug.config.totalCredits).toBe(4000);
+    expect(aug.totalKnown).toBe(true);
+    const oct = cycles.find((c) => c.config.periodStart === '2026-10-19')!;
+    expect(oct.config.totalCredits).toBe(10000);
+    expect(oct.totalKnown).toBe(true);
+    // 8-27 有 100 分 → 剩余 3900
+    const idx = aug.anchors.findIndex((a) => a.date === '2026-08-27');
+    expect(aug.anchors[idx].remaining).toBe(3900);
+  });
+
+  it('applyKnownCycleTotals 把已存在的估算周期校准成确认额度（幂等）', () => {
+    const history = { '2026-11-19': 100 };
+    const est = backfillCycles(
+      { ...baseConfig, periodStart: '2026-12-19', periodEnd: '2027-01-19', totalCredits: 12000 },
+      { ...history, '2026-11-20': 50, '2026-12-20': 10 },
+      undefined,
+    );
+    const fixed = applyKnownCycleTotals(est, history)!;
+    const nov = fixed.find((c) => c.config.periodStart === '2026-11-19')!;
+    expect(nov.config.totalCredits).toBe(12000);
+    expect(nov.totalKnown).toBe(true);
+    expect(nov.anchors[0].remaining).toBe(11900);
+    // 再跑一次返回同一引用（不重复重建）
+    expect(applyKnownCycleTotals(fixed, history)).toBe(fixed);
   });
 });

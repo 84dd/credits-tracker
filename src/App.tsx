@@ -31,6 +31,7 @@ import {
   type LocalAccount,
 } from './api';
 import {
+  applyKnownCycleTotals,
   archiveCycle,
   backfillCycles,
   defaultAccount,
@@ -108,6 +109,7 @@ function applyUsageToState(
     cycles = archiveCycle(cycles, base.config, base.anchors);
   }
   cycles = backfillCycles({ ...base.config, periodStart: nextStart, periodEnd: nextEnd }, base.history, cycles);
+  cycles = applyKnownCycleTotals(cycles, base.history);
 
   return {
     ...prev,
@@ -544,6 +546,7 @@ export default function App() {
             cycles = archiveCycle(cycles, existing.config, existing.anchors);
           }
           cycles = backfillCycles(rolled.config, existing.history, cycles);
+          cycles = applyKnownCycleTotals(cycles, existing.history);
           base.accounts[account.uid] = {
             ...existing,
             config: rolled.config,
@@ -915,7 +918,7 @@ export default function App() {
         start: c.config.periodStart,
         end: c.config.periodEnd,
         past: true,
-        estimated: !!c.estimatedTotal,
+        estimated: !!c.estimatedTotal && !c.totalKnown,
         current: false,
       });
     }
@@ -1213,7 +1216,9 @@ export default function App() {
             <span>
               正在查看历史周期 <b>{viewSnap.config.periodStart} ~ {viewSnap.config.periodEnd}</b>
               {viewSnap.estimatedTotal
-                ? '（由每日消耗记录重建；该周期总额度没有存档，暂按当前周期额度估算）'
+                ? viewSnap.totalKnown
+                  ? '（由每日消耗记录重建；总额度按当时套餐口径）'
+                  : '（由每日消耗记录重建；该周期总额度没有存档，暂按当前周期额度估算）'
                 : '（已归档快照）'}
             </span>
             {viewSnap.estimatedTotal && (
@@ -1227,7 +1232,7 @@ export default function App() {
                 分
               </label>
             )}
-            {viewSnap.estimatedTotal && (
+            {viewSnap.estimatedTotal && !viewSnap.totalKnown && (
               <span className="past-hint">按当前周期额度估算，可改</span>
             )}
             {viewSnap.estimatedTotal &&
@@ -1236,7 +1241,9 @@ export default function App() {
                 if (!last || last.remaining >= 0) return null;
                 return (
                   <span className="past-hint warn-text">
-                    该周期累计已超估算额度 {fmt(-last.remaining)} 分，请调整总额度
+                    {viewSnap.totalKnown
+                      ? `该周期累计已超总额度 ${fmt(-last.remaining)} 分`
+                      : `该周期累计已超估算额度 ${fmt(-last.remaining)} 分，请调整总额度`}
                   </span>
                 );
               })()}
