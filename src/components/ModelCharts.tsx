@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { UsageRow } from '../state';
 import {
   buildChartData,
@@ -1100,6 +1100,7 @@ export default function ModelCharts({
   cycleStart,
   cycleEnd,
   anchorDate,
+  past = false,
 }: {
   rows: UsageRow[];
   /** 日历/热力图选中的某一天；非空时只看这一天 */
@@ -1109,10 +1110,18 @@ export default function ModelCharts({
   cycleEnd: string;
   /** 「今天 / 7 天」的基准日（查看历史周期时为该周期最后一天） */
   anchorDate?: string;
+  /** 查看的是历史周期：默认切到「本周期」 */
+  past?: boolean;
 }) {
   const baseDay = anchorDate ?? todayISO();
-  // 默认看全部记录（用户更关心累计分布，而不是只有今天的数据）
-  const [range, setRange] = useState<Range>('all');
+  // 默认看全部记录（用户更关心累计分布，而不是只有今天的数据）；
+  // 查看历史周期时默认看该周期
+  const [range, setRange] = useState<Range>(past ? 'cycle' : 'all');
+
+  // 切入历史周期默认看「本周期」，切回当前周期恢复「全部」
+  useEffect(() => {
+    setRange(past ? 'cycle' : 'all');
+  }, [past]);
   const [view, setView] = useState<View>('trend');
   /** 图例点击隐藏的模型（对所有视图生效） */
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -1193,7 +1202,7 @@ export default function ModelCharts({
                 setRange(r);
               }}
             >
-              {RANGE_LABEL[r]}
+              {r === 'today' && past ? '当天' : RANGE_LABEL[r]}
             </button>
           ))}
         </div>

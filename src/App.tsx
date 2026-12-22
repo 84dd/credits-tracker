@@ -1381,6 +1381,7 @@ export default function App() {
               cycleStart={effConfig?.periodStart ?? account.config.periodStart}
               cycleEnd={effConfig?.periodEnd ?? account.config.periodEnd}
               anchorDate={viewingPast && effConfig ? addDays(effConfig.periodEnd, -1) : undefined}
+              past={viewingPast}
             />
           )}
         </div>
@@ -1406,6 +1407,7 @@ export default function App() {
             cycleStart={effConfig?.periodStart ?? account.config.periodStart}
             cycleEnd={effConfig?.periodEnd ?? account.config.periodEnd}
             anchorDate={viewingPast && effConfig ? addDays(effConfig.periodEnd, -1) : undefined}
+            past={viewingPast}
           />
         )}
 

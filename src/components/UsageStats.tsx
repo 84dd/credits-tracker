@@ -99,6 +99,7 @@ export default function UsageStats({
   cycleStart,
   cycleEnd,
   anchorDate,
+  past = false,
 }: {
   rows: UsageRow[];
   /** 从热力图选中的某一天；非空时覆盖周期选择 */
@@ -109,12 +110,24 @@ export default function UsageStats({
   cycleEnd: string;
   /** 「今天 / 7 天」的基准日（查看历史周期时为该周期最后一天） */
   anchorDate?: string;
+  /** 查看的是历史周期：默认切到「本周期」 */
+  past?: boolean;
 }) {
   const baseDay = anchorDate ?? todayISO();
-  const [range, setRange] = useState<Range>('today');
+  const [range, setRange] = useState<Range>(past ? 'cycle' : 'today');
   const [open, setOpen] = useState(false);
   /** 明细视图：按日汇总 / 按次列出 */
   const [detailMode, setDetailMode] = useState<'day' | 'request'>('day');
+
+  // 切入历史周期默认看「本周期」，切回当前周期恢复「今天」
+  useEffect(() => {
+    if (past) {
+      setRange('cycle');
+      setDetailMode('day');
+    } else {
+      setRange('today');
+    }
+  }, [past]);
   const [hover, setHover] = useState<number | null>(null);
   /** 图表按容器实际宽度绘制，避免等比缩放留白 */
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -362,7 +375,7 @@ export default function UsageStats({
                 setDetailMode(r === 'today' ? 'request' : 'day');
               }}
             >
-              {RANGE_LABEL[r]}
+              {r === 'today' && past ? '当天' : RANGE_LABEL[r]}
             </button>
           ))}
         </div>
